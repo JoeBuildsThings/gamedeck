@@ -346,6 +346,7 @@ class OverlayService : Service() {
                     GameDeckEngine.setOverlayRunning(true)
                 } catch (t: Throwable) {
                     Log.e(TAG, "Failed to start foreground overlay service.", t)
+                    CrashLog.record(this, "OverlayService.onStartCommand", t)
                     GameDeckEngine.setOverlayRunning(false)
                     stopSelf()
                 }
@@ -485,6 +486,7 @@ class OverlayService : Service() {
             overlayView = wrapper
         }.onFailure { err ->
             Log.e(TAG, "WindowManager addView failed", err)
+            CrashLog.record(this, "OverlayService.showOverlay.addView", err)
             owner.destroy()
             lifecycleOwner = null
         }

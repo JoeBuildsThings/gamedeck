@@ -10,6 +10,7 @@
         tools:ignore="ProtectedPermissions" />
 
     <application
+        android:name=".GameDeckApplication"
         android:label="GameDeck"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/Theme.GameDeck"

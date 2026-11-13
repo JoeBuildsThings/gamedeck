@@ -27,7 +27,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,25 +46,63 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(applicationContext)
-        val lastCrash = CrashLog.consume(this)
         setContent {
             GameDeckTheme {
-                var crashText by remember { mutableStateOf(lastCrash) }
+                val clipboard = LocalClipboardManager.current
+                val crashText by CrashLog.latestCrash.collectAsState()
+                var copied by remember(crashText) { mutableStateOf(false) }
                 crashText?.let { text ->
                     AlertDialog(
-                        onDismissRequest = { crashText = null },
+                        onDismissRequest = { },
                         confirmButton = {
-                            TextButton(onClick = { crashText = null }) { Text("Close", fontFamily = FontFamily.Monospace) }
-                        },
-                        title = { Text("CRASH LOG INTERCEPTED", fontFamily = FontFamily.Monospace, color = AccentRed) },
-                        text = {
-                            SelectionContainer {
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(text))
+                                    copied = true
+                                }
+                            ) {
                                 Text(
-                                    text,
-                                    fontSize = 10.sp,
+                                    if (copied) "Copied!" else "Copy Trace",
                                     fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.verticalScroll(rememberScrollState())
+                                    color = CyberCyan
                                 )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    CrashLog.clear(this@MainActivity)
+                                }
+                            ) {
+                                Text(
+                                    "Clear",
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MutedGrey
+                                )
+                            }
+                        },
+                        title = {
+                            Text(
+                                "CRASH LOG INTERCEPTED",
+                                fontFamily = FontFamily.Monospace,
+                                color = AccentRed
+                            )
+                        },
+                        text = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = text,
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = InkLight
+                                    )
+                                }
                             }
                         },
                         containerColor = PanelDark
