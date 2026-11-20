@@ -11,10 +11,12 @@ class TouchInterceptor(context: Context) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downRawX = 0f
     private var downRawY = 0f
+    private var dragging = false
 
     var dragLocked: Boolean = false
     var onDragStart: (() -> Unit)? = null
     var onDragMove: ((deltaX: Int, deltaY: Int) -> Unit)? = null
+    var onDragEnd: (() -> Unit)? = null
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (dragLocked) return false
@@ -22,6 +24,7 @@ class TouchInterceptor(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = ev.rawX
                 downRawY = ev.rawY
+                dragging = false
                 onDragStart?.invoke()
                 return false
             }
@@ -29,6 +32,7 @@ class TouchInterceptor(context: Context) : FrameLayout(context) {
                 val dx = ev.rawX - downRawX
                 val dy = ev.rawY - downRawY
                 if (hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                    dragging = true
                     return true
                 }
             }
@@ -42,16 +46,22 @@ class TouchInterceptor(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
                 downRawY = event.rawY
+                dragging = false
                 onDragStart?.invoke()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = (event.rawX - downRawX).toInt()
                 val dy = (event.rawY - downRawY).toInt()
+                dragging = true
                 onDragMove?.invoke(dx, dy)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    onDragEnd?.invoke()
+                }
                 return true
             }
         }

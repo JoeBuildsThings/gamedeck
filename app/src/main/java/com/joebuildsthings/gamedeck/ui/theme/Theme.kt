@@ -1,6 +1,5 @@
 package com.joebuildsthings.gamedeck.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -21,7 +20,7 @@ private val DarkScheme = darkColorScheme(
 @Composable
 fun GameDeckTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkScheme else DarkScheme,
+        colorScheme = DarkScheme,
         content = content
     )
 }

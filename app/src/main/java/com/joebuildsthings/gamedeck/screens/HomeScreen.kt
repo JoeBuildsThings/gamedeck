@@ -7,7 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,22 +22,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.joebuildsthings.gamedeck.*
+import com.joebuildsthings.gamedeck.core.state.GameDeckState
+import com.joebuildsthings.gamedeck.core.state.HudAccent
+import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.ui.components.MechaFrame
+import com.joebuildsthings.gamedeck.ui.components.SegmentedLoadBar
 import com.joebuildsthings.gamedeck.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
     onRequestOverlay: () -> Unit,
-    onRequestLaunchGames: () -> Unit = {},
     onToggleOverlay: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
-    val activeMode by GameDeckEngine.mode.collectAsState()
-    val overlayRunning by GameDeckEngine.overlayRunning.collectAsState()
-    val stats by GameDeckEngine.telemetry.collectAsState()
+    val activeAccent by GameDeckState.accent.collectAsState()
+    val overlayRunning by GameDeckState.overlayRunning.collectAsState()
+    val stats by TelemetryRepository.snapshot.collectAsState()
 
     var hasPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
@@ -43,18 +50,16 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasPermission = Settings.canDrawOverlays(context)
-                GameDeckEngine.updateTelemetry(context, stats.fps)
+                scope.launch { TelemetryRepository.sample(context) }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (!overlayRunning) {
-                GameDeckEngine.updateTelemetry(context, 60)
-            }
+    LaunchedEffect(overlayRunning) {
+        while (!overlayRunning) {
+            TelemetryRepository.sample(context)
             delay(2000L)
         }
     }
@@ -68,7 +73,7 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         MechaFrame(
-            accentColor = activeMode.accent,
+            accentColor = activeAccent.accent,
             bgColor = PanelDark,
             cutDp = 12.dp,
             modifier = Modifier.fillMaxWidth()
@@ -88,11 +93,11 @@ fun HomeScreen(
                         Box(
                             Modifier
                                 .size(8.dp)
-                                .background(activeMode.accent)
+                                .background(activeAccent.accent)
                         )
                         Text(
-                            text = "GAMEDECK // ARMORY CORE",
-                            color = activeMode.accent,
+                            text = "GAMEDECK // TELEMETRY CORE",
+                            color = activeAccent.accent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.5.sp,
@@ -100,7 +105,7 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        text = "XARENA x REDMAGIC TACTICAL CONSOLE",
+                        text = "ANDROID FLOATING OVERLAY CONSOLE",
                         color = MutedGrey,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
@@ -109,13 +114,13 @@ fun HomeScreen(
 
                 Box(
                     Modifier
-                        .background(activeMode.dimBg)
-                        .border(1.dp, activeMode.accent)
+                        .background(activeAccent.dimBg)
+                        .border(1.dp, activeAccent.accent)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
-                        text = activeMode.title,
-                        color = activeMode.accent,
+                        text = activeAccent.title,
+                        color = activeAccent.accent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.5.sp,
@@ -126,33 +131,33 @@ fun HomeScreen(
         }
 
         SectionHeader(
-            leftTitle = "01 // ENGINE PROFILE",
-            rightStatus = activeMode.codeName,
-            accentColor = activeMode.accent
+            leftTitle = "01 // HUD ACCENT",
+            rightStatus = activeAccent.subtitle.uppercase(),
+            accentColor = activeAccent.accent
         )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            EngineMode.values().forEach { mode ->
-                MechaModeCard(
-                    mode = mode,
-                    selected = activeMode == mode,
+            HudAccent.entries.forEach { item ->
+                HudAccentCard(
+                    item = item,
+                    selected = activeAccent == item,
                     modifier = Modifier.weight(1f),
-                    onClick = { GameDeckEngine.setMode(mode) }
+                    onClick = { GameDeckState.setAccent(context, item) }
                 )
             }
         }
 
         SectionHeader(
-            leftTitle = "02 // IN-GAME FLOATING HUD",
+            leftTitle = "02 // FLOATING HUD SERVICE",
             rightStatus = if (overlayRunning) "HUD ACTIVE" else if (hasPermission) "STANDBY" else "LOCKED",
             accentColor = if (overlayRunning) SuccessGreen else if (hasPermission) CyberCyan else WarnAmber
         )
 
         MechaFrame(
-            accentColor = if (overlayRunning) activeMode.accent else LineBright,
+            accentColor = if (overlayRunning) activeAccent.accent else LineBright,
             bgColor = PanelDark,
             cutDp = 12.dp,
             modifier = Modifier.fillMaxWidth()
@@ -166,9 +171,12 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
-                            text = "TACTICAL OVERLAY SERVICE",
+                            text = "OVERLAY SERVICE",
                             color = InkLight,
                             fontWeight = FontWeight.Black,
                             fontSize = 14.sp,
@@ -177,8 +185,8 @@ fun HomeScreen(
                         Text(
                             text = when {
                                 !hasPermission -> "PERMISSION REQUIRED: TAP SWITCH TO GRANT"
-                                overlayRunning -> "RUNNING: TAP PILL IN-GAME TO EXPAND WINGS"
-                                else -> "READY: DEPLOY FLOATING TELEMETRY BLADE"
+                                overlayRunning -> "RUNNING: TAP FLOATING PILL TO EXPAND"
+                                else -> "READY: START FLOATING TELEMETRY PILL"
                             },
                             color = when {
                                 !hasPermission -> WarnAmber
@@ -196,13 +204,12 @@ fun HomeScreen(
                             if (!hasPermission) {
                                 onRequestOverlay()
                             } else {
-                                GameDeckEngine.setOverlayRunning(wantOn)
                                 onToggleOverlay(wantOn)
                             }
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = BgDark,
-                            checkedTrackColor = activeMode.accent,
+                            checkedTrackColor = activeAccent.accent,
                             uncheckedThumbColor = MutedGrey,
                             uncheckedTrackColor = LineDark
                         )
@@ -220,14 +227,14 @@ fun HomeScreen(
                 ) {
                     Column {
                         Text(
-                            text = "HUD BLADE PREVIEW",
+                            text = "HUD PILL PREVIEW",
                             color = MutedGrey,
                             fontSize = 9.sp,
                             letterSpacing = 1.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "Tap in-game to open Reticle + Boost",
+                            text = "Tap pill in game for Reticle + Lock",
                             color = LineBright,
                             fontSize = 9.sp,
                             fontFamily = FontFamily.Monospace
@@ -235,7 +242,7 @@ fun HomeScreen(
                     }
 
                     MechaFrame(
-                        accentColor = activeMode.accent,
+                        accentColor = activeAccent.accent,
                         bgColor = PanelDark,
                         cutDp = 6.dp
                     ) {
@@ -248,10 +255,10 @@ fun HomeScreen(
                                 Modifier
                                     .width(3.dp)
                                     .height(12.dp)
-                                    .background(activeMode.accent)
+                                    .background(activeAccent.accent)
                             )
                             Text(
-                                text = "${stats.fps} FPS | ${stats.tempC}°C",
+                                text = "${stats.displayHz}HZ | ${stats.formattedTempC}°C",
                                 color = InkLight,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
@@ -264,50 +271,48 @@ fun HomeScreen(
         }
 
         SectionHeader(
-            leftTitle = "03 // REAL-TIME TELEMETRY",
-            rightStatus = "${stats.cpuFreqMhz} MHz",
-            accentColor = activeMode.accent
+            leftTitle = "03 // LIVE DEVICE TELEMETRY",
+            rightStatus = stats.cpuAvgMhz?.let { "$it MHz" } ?: "SYSFS LOCKED",
+            accentColor = activeAccent.accent
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MechaTelemetryCard(
-                label = "FRAME RATE",
-                value = "${stats.fps}",
-                unit = "FPS",
-                subText = "TARGET: 60+ HZ",
-                loadPercent = ((stats.fps / 60f) * 100f).toInt().coerceIn(10, 100),
-                accent = activeMode.accent,
+                label = "DISPLAY",
+                value = "${stats.displayHz}",
+                unit = "HZ",
+                subText = "ACTIVE PANEL RATE",
+                loadPercent = ((stats.displayHz / 120f) * 100f).toInt().coerceIn(25, 100),
+                accent = activeAccent.accent,
                 modifier = Modifier.weight(1f)
             )
             MechaTelemetryCard(
-                label = "CPU CORES",
-                value = "${stats.cpuLoad}%",
-                unit = "${stats.cpuFreqMhz}MHz",
-                subText = "GOVERNOR LOAD",
-                loadPercent = stats.cpuLoad,
-                accent = activeMode.accent,
+                label = "CPU CLOCK",
+                value = stats.cpuLoadPercent?.let { "$it%" } ?: "LOCKED",
+                unit = stats.cpuAvgMhz?.let { "${it}MHz" } ?: "SELINUX",
+                subText = if (stats.cpuLoadPercent != null) "SCALING RATIO" else "KERNEL READ DENIED",
+                loadPercent = stats.cpuLoadPercent ?: 0,
+                accent = activeAccent.accent,
                 modifier = Modifier.weight(1f)
             )
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MechaTelemetryCard(
-                label = "MEMORY ALLOC",
-                value = "${stats.ramLoad}%",
+                label = "MEMORY",
+                value = "${stats.ramLoadPercent}%",
                 unit = "${stats.ramUsedGb}/${stats.ramTotalGb}G",
-                subText = "TAP TO PURGE RAM",
-                loadPercent = stats.ramLoad,
+                subText = "SYSTEM RAM IN USE",
+                loadPercent = stats.ramLoadPercent,
                 accent = CyberCyan,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { GameDeckEngine.purgeBackgroundMemory(context) }
+                modifier = Modifier.weight(1f)
             )
             MechaTelemetryCard(
-                label = "THERMAL CORE",
-                value = "${stats.tempC}°C",
-                unit = "BAT",
+                label = "THERMAL",
+                value = "${stats.formattedTempC}°C",
+                unit = "BAT ${stats.batteryPercent}%",
                 subText = "SAFE LIMIT: 45°C",
-                loadPercent = ((stats.tempC.toFloatOrNull() ?: 36f) * 2f).toInt().coerceIn(20, 100),
+                loadPercent = (stats.batteryTempC * 2f).toInt().coerceIn(0, 100),
                 accent = WarnAmber,
                 modifier = Modifier.weight(1f)
             )
@@ -346,18 +351,18 @@ private fun SectionHeader(
 }
 
 @Composable
-private fun MechaModeCard(
-    mode: EngineMode,
+private fun HudAccentCard(
+    item: HudAccent,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     MechaFrame(
-        accentColor = if (selected) mode.accent else LineDark,
-        bgColor = if (selected) mode.dimBg else PanelDark,
+        accentColor = if (selected) item.accent else LineDark,
+        bgColor = if (selected) item.dimBg else PanelDark,
         cutDp = 10.dp,
         modifier = modifier
-            .height(98.dp)
+            .height(92.dp)
             .clickable { onClick() }
     ) {
         Column(
@@ -374,11 +379,11 @@ private fun MechaModeCard(
                 Box(
                     Modifier
                         .size(8.dp)
-                        .background(if (selected) mode.accent else LineBright)
+                        .background(if (selected) item.accent else LineBright)
                 )
                 Text(
                     text = if (selected) "ON" else "OFF",
-                    color = if (selected) mode.accent else MutedGrey,
+                    color = if (selected) item.accent else MutedGrey,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace
@@ -386,15 +391,15 @@ private fun MechaModeCard(
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = mode.title,
+                    text = item.title,
                     color = if (selected) InkLight else MutedGrey,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = mode.subLabel.uppercase(),
-                    color = if (selected) mode.accent else MutedGrey,
+                    text = item.subtitle.uppercase(),
+                    color = if (selected) item.accent else MutedGrey,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
@@ -451,7 +456,7 @@ private fun MechaTelemetryCard(
             Text(
                 text = value,
                 color = InkLight,
-                fontSize = 22.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Black,
                 fontFamily = FontFamily.Monospace
             )

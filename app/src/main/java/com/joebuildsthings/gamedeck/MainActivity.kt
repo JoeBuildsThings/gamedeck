@@ -18,15 +18,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material3.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -35,12 +33,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.screens.GamesScreen
 import com.joebuildsthings.gamedeck.screens.HomeScreen
 import com.joebuildsthings.gamedeck.screens.SettingsScreen
+import com.joebuildsthings.gamedeck.ui.components.MechaFrame
 import com.joebuildsthings.gamedeck.ui.theme.*
-
-data class Tab(val label: String, val icon: ImageVector)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,13 +131,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleOverlay(enable: Boolean) {
-        val intent = Intent(this, OverlayService::class.java).apply {
-            action = if (enable) OverlayService.ACTION_START else OverlayService.ACTION_STOP
+        val intent = Intent(this, OverlayService::class.java)
+        if (!enable) {
+            stopService(intent)
+            GameDeckState.setOverlayRunning(false)
+            return
         }
-        if (enable) {
+        if (!Settings.canDrawOverlays(this)) {
+            requestOverlayPermission()
+            return
+        }
+        intent.action = OverlayService.ACTION_START
+        runCatching {
             ContextCompat.startForegroundService(this, intent)
-        } else {
-            startService(intent)
+        }.onFailure { err ->
+            CrashLog.record(this, "MainActivity.toggleOverlay", err)
+            GameDeckState.setOverlayRunning(false)
         }
     }
 }
@@ -150,12 +157,8 @@ fun GameDeckApp(
     onToggleOverlay: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val activeMode by GameDeckEngine.mode.collectAsState()
-    val tabs = listOf(
-        Tab("ARMORY", Icons.Filled.Home),
-        Tab("GAMES", Icons.Filled.SportsEsports),
-        Tab("CONFIG", Icons.Filled.Settings),
-    )
+    val activeAccent by GameDeckState.accent.collectAsState()
+    val tabs = listOf("HUD", "GAMES", "CONFIG")
     var current by remember { mutableIntStateOf(0) }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -163,7 +166,7 @@ fun GameDeckApp(
     ) { }
 
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
@@ -175,6 +178,7 @@ fun GameDeckApp(
         Modifier
             .fillMaxSize()
             .background(BgDark)
+            .windowInsetsPadding(WindowInsets.systemBars)
     ) {
         Row(
             modifier = Modifier
@@ -192,10 +196,10 @@ fun GameDeckApp(
                 Box(
                     Modifier
                         .size(10.dp)
-                        .background(activeMode.accent)
+                        .background(activeAccent.accent)
                 )
                 Text(
-                    text = "GAMEDECK OS",
+                    text = "GAMEDECK",
                     color = InkLight,
                     fontWeight = FontWeight.Black,
                     fontSize = 16.sp,
@@ -204,7 +208,7 @@ fun GameDeckApp(
                 )
             }
             Text(
-                text = "v1.0.4-MECHA",
+                text = "v${BuildConfig.VERSION_NAME}",
                 color = MutedGrey,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace
@@ -219,11 +223,12 @@ fun GameDeckApp(
             when (current) {
                 0 -> HomeScreen(
                     onRequestOverlay = onRequestOverlay,
-                    onRequestLaunchGames = { current = 1 },
                     onToggleOverlay = onToggleOverlay
                 )
                 1 -> GamesScreen(onLaunchOverlayAndGame = { pkg ->
-                    onToggleOverlay(true)
+                    if (Settings.canDrawOverlays(context)) {
+                        onToggleOverlay(true)
+                    }
                     runCatching {
                         val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
                         if (launchIntent != null) {
@@ -243,11 +248,11 @@ fun GameDeckApp(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            tabs.forEachIndexed { i, tab ->
+            tabs.forEachIndexed { i, label ->
                 val selected = current == i
                 MechaFrame(
-                    accentColor = if (selected) activeMode.accent else LineDark,
-                    bgColor = if (selected) activeMode.dimBg else BgDark,
+                    accentColor = if (selected) activeAccent.accent else LineDark,
+                    bgColor = if (selected) activeAccent.dimBg else BgDark,
                     cutDp = 6.dp,
                     modifier = Modifier
                         .weight(1f)
@@ -261,8 +266,8 @@ fun GameDeckApp(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = tab.label,
-                            color = if (selected) activeMode.accent else MutedGrey,
+                            text = label,
+                            color = if (selected) activeAccent.accent else MutedGrey,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             fontFamily = FontFamily.Monospace,

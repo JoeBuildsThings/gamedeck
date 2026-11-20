@@ -1,280 +1,59 @@
 package com.joebuildsthings.gamedeck
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
-import android.os.BatteryManager
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.Text
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.joebuildsthings.gamedeck.core.state.GameDeckState
+import com.joebuildsthings.gamedeck.core.state.HudAccent
+import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
+import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.ui.components.MechaFrame
 import com.joebuildsthings.gamedeck.ui.theme.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import java.io.File
-import kotlin.math.roundToInt
-
-enum class EngineMode(
-    val title: String,
-    val codeName: String,
-    val subLabel: String,
-    val accent: Color,
-    val dimBg: Color
-) {
-    ECO("ECO", "DAR-LINK", "Battery Saver", SuccessGreen, SuccessGreenDim),
-    TURBO("TURBO", "HYPER-CORE", "Balanced Gaming", CyberCyan, CyberCyanDim),
-    DIABLO("DIABLO", "REDMAGIC MAX", "Uncapped Clock", AccentRed, AccentRedDim)
-}
-
-data class TelemetrySnapshot(
-    val fps: Int = 60,
-    val cpuLoad: Int = 24,
-    val cpuFreqMhz: Int = 1800,
-    val ramLoad: Int = 58,
-    val ramUsedGb: String = "2.3",
-    val ramTotalGb: String = "4.0",
-    val tempC: String = "36.5"
-)
-
-object GameDeckEngine {
-    private val _mode = MutableStateFlow(EngineMode.TURBO)
-    val mode: StateFlow<EngineMode> = _mode.asStateFlow()
-
-    private val _overlayRunning = MutableStateFlow(false)
-    val overlayRunning: StateFlow<Boolean> = _overlayRunning.asStateFlow()
-
-    private val _crosshairOn = MutableStateFlow(false)
-    val crosshairOn: StateFlow<Boolean> = _crosshairOn.asStateFlow()
-
-    private val _dragLocked = MutableStateFlow(false)
-    val dragLocked: StateFlow<Boolean> = _dragLocked.asStateFlow()
-
-    private val _telemetry = MutableStateFlow(TelemetrySnapshot())
-    val telemetry: StateFlow<TelemetrySnapshot> = _telemetry.asStateFlow()
-
-    fun setMode(newMode: EngineMode) {
-        _mode.value = newMode
-    }
-
-    fun setOverlayRunning(running: Boolean) {
-        _overlayRunning.value = running
-    }
-
-    fun setCrosshair(enabled: Boolean) {
-        _crosshairOn.value = enabled
-    }
-
-    fun setDragLocked(locked: Boolean) {
-        _dragLocked.value = locked
-    }
-
-    fun updateTelemetry(context: Context, measuredFps: Int) {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
-        val totalMem = memInfo.totalMem.coerceAtLeast(1L)
-        val usedMem = (totalMem - memInfo.availMem).coerceAtLeast(0L)
-        val ramPct = ((usedMem * 100L) / totalMem).toInt().coerceIn(1, 99)
-        val usedGb = String.format("%.1f", usedMem / (1024f * 1024f * 1024f))
-        val totalGb = String.format("%.1f", totalMem / (1024f * 1024f * 1024f))
-
-        val battIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val rawTemp = battIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 360) ?: 360
-        val tempFormatted = String.format("%.1f", rawTemp / 10f)
-
-        val (cpuPct, freqMhz) = readCpuFreqTelemetry()
-
-        _telemetry.value = TelemetrySnapshot(
-            fps = measuredFps.coerceIn(1, 144),
-            cpuLoad = cpuPct,
-            cpuFreqMhz = freqMhz,
-            ramLoad = ramPct,
-            ramUsedGb = usedGb,
-            ramTotalGb = totalGb,
-            tempC = tempFormatted
-        )
-    }
-
-    fun purgeBackgroundMemory(context: Context) {
-        System.gc()
-        updateTelemetry(context, _telemetry.value.fps)
-    }
-
-    private fun readCpuFreqTelemetry(): Pair<Int, Int> {
-        var curSum = 0L
-        var maxSum = 0L
-        var coresRead = 0
-        for (i in 0 until 8) {
-            val curFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
-            val maxFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_max_freq")
-            val cur = runCatching { curFile.readText().trim().toLong() }.getOrNull()
-            val max = runCatching { maxFile.readText().trim().toLong() }.getOrNull()
-            if (cur != null && max != null && max > 0L) {
-                curSum += cur
-                maxSum += max
-                coresRead++
-            }
-        }
-        return if (coresRead > 0 && maxSum > 0L) {
-            val pct = ((curSum * 100L) / maxSum).toInt().coerceIn(5, 100)
-            val avgMhz = ((curSum / coresRead) / 1000L).toInt()
-            pct to avgMhz
-        } else {
-            val fallbackPct = when (_mode.value) {
-                EngineMode.ECO -> 22
-                EngineMode.TURBO -> 48
-                EngineMode.DIABLO -> 84
-            }
-            val fallbackMhz = when (_mode.value) {
-                EngineMode.ECO -> 1400
-                EngineMode.TURBO -> 1850
-                EngineMode.DIABLO -> 2000
-            }
-            fallbackPct to fallbackMhz
-        }
-    }
-}
-
-class ChamferedHudShape(private val cutDp: Dp = 10.dp) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val cut = with(density) { cutDp.toPx() }.coerceAtMost(size.minDimension / 2f)
-        val path = Path().apply {
-            moveTo(cut, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height - cut)
-            lineTo(size.width - cut, size.height)
-            lineTo(0f, size.height)
-            lineTo(0f, cut)
-            close()
-        }
-        return Outline.Generic(path)
-    }
-}
-
-@Composable
-fun MechaFrame(
-    accentColor: Color,
-    bgColor: Color = PanelDark,
-    cutDp: Dp = 10.dp,
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit
-) {
-    val shape = ChamferedHudShape(cutDp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(bgColor)
-            .border(1.dp, accentColor.copy(alpha = 0.45f), shape)
-            .drawWithContent {
-                drawContent()
-                val cut = cutDp.toPx().coerceAtMost(size.minDimension / 2f)
-                val stroke = 2.dp.toPx()
-                val tick = 14.dp.toPx()
-                drawLine(accentColor, Offset(cut, 0f), Offset(cut + tick, 0f), stroke)
-                drawLine(accentColor, Offset(0f, cut), Offset(cut, 0f), stroke)
-                drawLine(accentColor, Offset(0f, cut), Offset(0f, cut + tick), stroke)
-                drawLine(
-                    accentColor,
-                    Offset(size.width - cut - tick, size.height),
-                    Offset(size.width - cut, size.height),
-                    stroke
-                )
-                drawLine(
-                    accentColor,
-                    Offset(size.width - cut, size.height),
-                    Offset(size.width, size.height - cut),
-                    stroke
-                )
-                drawLine(
-                    accentColor,
-                    Offset(size.width, size.height - cut - tick),
-                    Offset(size.width, size.height - cut),
-                    stroke
-                )
-            },
-        content = content
-    )
-}
-
-@Composable
-fun SegmentedLoadBar(
-    percent: Int,
-    accentColor: Color,
-    segments: Int = 10,
-    modifier: Modifier = Modifier
-) {
-    val litCount = ((percent.coerceIn(0, 100) / 100f) * segments).roundToInt()
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        for (i in 0 until segments) {
-            val active = i < litCount
-            val segColor = when {
-                !active -> LineDark
-                i >= segments - 2 && percent > 85 -> AccentRed
-                else -> accentColor
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(6.dp)
-                    .background(segColor)
-            )
-        }
-    }
-}
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class OverlayService : Service() {
 
@@ -284,6 +63,7 @@ class OverlayService : Service() {
         private const val CHANNEL_ID = "gamedeck_overlay"
         private const val NOTIFICATION_ID = 1
         private const val TAG = "GameDeck"
+        private const val POLL_INTERVAL_MS = 1500L
     }
 
     private var windowManager: WindowManager? = null
@@ -292,31 +72,30 @@ class OverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var frameCount = 0
-    private var lastFpsTimestampNs = 0L
-    private var currentFps = 60
-    private var trackingActive = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pollingJob: Job? = null
+    private var screenReceiverRegistered = false
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!trackingActive) return
-            if (lastFpsTimestampNs == 0L) {
-                lastFpsTimestampNs = frameTimeNanos
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> stopTelemetryLoop()
+                Intent.ACTION_SCREEN_ON -> if (overlayView != null) startTelemetryLoop()
             }
-            frameCount++
-            val elapsedNs = frameTimeNanos - lastFpsTimestampNs
-            if (elapsedNs >= 1_000_000_000L) {
-                currentFps = ((frameCount * 1_000_000_000L) / elapsedNs).toInt().coerceIn(1, 144)
-                frameCount = 0
-                lastFpsTimestampNs = frameTimeNanos
-                GameDeckEngine.updateTelemetry(this@OverlayService, currentFps)
-            }
-            Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        screenReceiverRegistered = true
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -335,75 +114,109 @@ class OverlayService : Service() {
                     )
                     if (!Settings.canDrawOverlays(this)) {
                         Log.w(TAG, "Overlay permission missing; aborting window attach.")
-                        GameDeckEngine.setOverlayRunning(false)
-                        stopSelf()
+                        stopOverlayAndSelf()
                         return START_NOT_STICKY
                     }
                     if (overlayView == null) {
                         showOverlay()
                     }
-                    startTelemetryLoop()
-                    GameDeckEngine.setOverlayRunning(true)
+                    if (overlayView != null) {
+                        startTelemetryLoop()
+                        GameDeckState.setOverlayRunning(true)
+                    } else {
+                        stopOverlayAndSelf()
+                    }
                 } catch (t: Throwable) {
                     Log.e(TAG, "Failed to start foreground overlay service.", t)
                     CrashLog.record(this, "OverlayService.onStartCommand", t)
-                    GameDeckEngine.setOverlayRunning(false)
-                    stopSelf()
+                    stopOverlayAndSelf()
                 }
             }
-            ACTION_STOP -> {
-                stopTelemetryLoop()
-                removeCrosshair()
-                removeOverlay()
-                GameDeckEngine.setOverlayRunning(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+            ACTION_STOP -> stopOverlayAndSelf()
         }
         return START_NOT_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        clampOverlayIntoBounds(persist = false)
+    }
+
     override fun onDestroy() {
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         stopTelemetryLoop()
+        serviceScope.cancel()
         removeCrosshair()
         removeOverlay()
-        GameDeckEngine.setOverlayRunning(false)
+        GameDeckState.setOverlayRunning(false)
         super.onDestroy()
     }
 
     private fun startTelemetryLoop() {
-        if (trackingActive) return
-        trackingActive = true
-        frameCount = 0
-        lastFpsTimestampNs = 0L
-        GameDeckEngine.updateTelemetry(this, 60)
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        if (pollingJob?.isActive == true) return
+        pollingJob = serviceScope.launch {
+            while (isActive) {
+                TelemetryRepository.sample(this@OverlayService)
+                delay(POLL_INTERVAL_MS)
+            }
+        }
     }
 
     private fun stopTelemetryLoop() {
-        trackingActive = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
-        mainHandler.removeCallbacksAndMessages(null)
+        pollingJob?.cancel()
+        pollingJob = null
+    }
+
+    private fun stopOverlayAndSelf() {
+        stopTelemetryLoop()
+        removeCrosshair()
+        removeOverlay()
+        GameDeckState.setOverlayRunning(false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun clampOverlayIntoBounds(persist: Boolean) {
+        val wm = windowManager ?: return
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val bounds = wm.currentWindowMetrics.bounds
+        val widthEstimate = if (view.width > 0) view.width else 160
+        val heightEstimate = if (view.height > 0) view.height else 64
+        params.x = TelemetryMath.clampCoordinate(params.x, bounds.width(), widthEstimate)
+        params.y = TelemetryMath.clampCoordinate(params.y, bounds.height(), heightEstimate)
+        runCatching { wm.updateViewLayout(view, params) }
+        if (persist) {
+            GameDeckPrefs.saveOverlayPosition(this, params.x, params.y)
+        }
+    }
+
+    private fun resetOverlayPosition() {
+        val params = layoutParams ?: return
+        params.x = GameDeckPrefs.DEFAULT_OVERLAY_X
+        params.y = GameDeckPrefs.DEFAULT_OVERLAY_Y
+        clampOverlayIntoBounds(persist = true)
     }
 
     private fun buildNotification(): Notification {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    "GameDeck Tactical HUD",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    setShowBadge(false)
-                    enableVibration(false)
-                }
-                mgr.createNotificationChannel(ch)
+        if (mgr.getNotificationChannel(CHANNEL_ID) == null) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.overlay_channel),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+                enableVibration(false)
             }
+            mgr.createNotificationChannel(ch)
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GAMEDECK ENGINE ONLINE")
-            .setContentText("Tactical HUD active over gameplay")
+            .setContentTitle("GameDeck HUD Active")
+            .setContentText("Live device telemetry overlay running")
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setOngoing(true)
             .setSilent(true)
@@ -414,6 +227,10 @@ class OverlayService : Service() {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
 
+        val bounds = wm.currentWindowMetrics.bounds
+        val savedX = GameDeckPrefs.loadOverlayX(this)
+        val savedY = GameDeckPrefs.loadOverlayY(this)
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -423,18 +240,20 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 32
-            y = 140
+            x = TelemetryMath.clampCoordinate(savedX, bounds.width(), 160)
+            y = TelemetryMath.clampCoordinate(savedY, bounds.height(), 64)
         }
         layoutParams = params
 
         val owner = OverlayLifecycleOwner()
         lifecycleOwner = owner
 
-        val wrapper = TouchInterceptor(this)
-        wrapper.setViewTreeLifecycleOwner(owner)
-        wrapper.setViewTreeViewModelStoreOwner(owner)
-        wrapper.setViewTreeSavedStateRegistryOwner(owner)
+        val wrapper = TouchInterceptor(this).apply {
+            dragLocked = GameDeckState.dragLocked.value
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+        }
 
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -444,22 +263,22 @@ class OverlayService : Service() {
             setContent {
                 GameDeckTheme {
                     FloatingMechaHud(
+                        onSelectAccent = { accent ->
+                            GameDeckState.setAccent(this@OverlayService, accent)
+                        },
                         onToggleCrosshair = { enabled ->
-                            GameDeckEngine.setCrosshair(enabled)
+                            GameDeckState.setCrosshair(enabled)
                             if (enabled) showCrosshair() else removeCrosshair()
                         },
                         onToggleDragLock = { locked ->
-                            GameDeckEngine.setDragLocked(locked)
+                            GameDeckState.setDragLocked(this@OverlayService, locked)
                             wrapper.dragLocked = locked
                         },
-                        onPurgeRam = {
-                            GameDeckEngine.purgeBackgroundMemory(this@OverlayService)
+                        onResetPosition = {
+                            resetOverlayPosition()
                         },
                         onCloseHud = {
-                            val stopIntent = Intent(this@OverlayService, OverlayService::class.java).apply {
-                                action = ACTION_STOP
-                            }
-                            startService(stopIntent)
+                            stopOverlayAndSelf()
                         }
                     )
                 }
@@ -475,9 +294,15 @@ class OverlayService : Service() {
             startY = params.y
         }
         wrapper.onDragMove = { dx, dy ->
-            params.x = startX + dx
-            params.y = startY + dy
+            val currentBounds = wm.currentWindowMetrics.bounds
+            val widthEstimate = if (wrapper.width > 0) wrapper.width else 160
+            val heightEstimate = if (wrapper.height > 0) wrapper.height else 64
+            params.x = TelemetryMath.clampCoordinate(startX + dx, currentBounds.width(), widthEstimate)
+            params.y = TelemetryMath.clampCoordinate(startY + dy, currentBounds.height(), heightEstimate)
             runCatching { wm.updateViewLayout(wrapper, params) }
+        }
+        wrapper.onDragEnd = {
+            GameDeckPrefs.saveOverlayPosition(this@OverlayService, params.x, params.y)
         }
 
         owner.start()
@@ -544,7 +369,7 @@ class OverlayService : Service() {
             runCatching { windowManager?.removeView(view) }
         }
         crosshairView = null
-        GameDeckEngine.setCrosshair(false)
+        GameDeckState.setCrosshair(false)
     }
 
     private fun removeOverlay() {
@@ -559,20 +384,21 @@ class OverlayService : Service() {
 
 @Composable
 fun FloatingMechaHud(
+    onSelectAccent: (HudAccent) -> Unit,
     onToggleCrosshair: (Boolean) -> Unit,
     onToggleDragLock: (Boolean) -> Unit,
-    onPurgeRam: () -> Unit,
+    onResetPosition: () -> Unit,
     onCloseHud: () -> Unit
 ) {
-    val activeMode by GameDeckEngine.mode.collectAsState()
-    val stats by GameDeckEngine.telemetry.collectAsState()
-    val crosshairOn by GameDeckEngine.crosshairOn.collectAsState()
-    val dragLocked by GameDeckEngine.dragLocked.collectAsState()
+    val activeAccent by GameDeckState.accent.collectAsState()
+    val stats by TelemetryRepository.snapshot.collectAsState()
+    val crosshairOn by GameDeckState.crosshairOn.collectAsState()
+    val dragLocked by GameDeckState.dragLocked.collectAsState()
     var expanded by remember { mutableStateOf(false) }
 
     if (!expanded) {
         MechaFrame(
-            accentColor = activeMode.accent,
+            accentColor = activeAccent.accent,
             bgColor = BgDark.copy(alpha = 0.94f),
             cutDp = 8.dp,
             modifier = Modifier.clickable { expanded = true }
@@ -586,10 +412,10 @@ fun FloatingMechaHud(
                     Modifier
                         .width(3.dp)
                         .height(14.dp)
-                        .background(activeMode.accent)
+                        .background(activeAccent.accent)
                 )
                 Text(
-                    text = "${stats.fps} FPS",
+                    text = "${stats.displayHz}HZ",
                     color = InkLight,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Black,
@@ -601,24 +427,24 @@ fun FloatingMechaHud(
                     fontSize = 11.sp
                 )
                 Text(
-                    text = "${stats.tempC}°C",
-                    color = activeMode.accent,
+                    text = "${stats.formattedTempC}°C",
+                    color = activeAccent.accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
-                    text = activeMode.title,
+                    text = "${stats.ramLoadPercent}%",
                     color = MutedGrey,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
+                    fontFamily = FontFamily.Monospace
                 )
             }
         }
     } else {
         MechaFrame(
-            accentColor = activeMode.accent,
+            accentColor = activeAccent.accent,
             bgColor = BgDark.copy(alpha = 0.96f),
             cutDp = 12.dp,
             modifier = Modifier.width(292.dp)
@@ -639,11 +465,11 @@ fun FloatingMechaHud(
                         Box(
                             Modifier
                                 .size(6.dp)
-                                .background(activeMode.accent)
+                                .background(activeAccent.accent)
                         )
                         Text(
-                            text = "GAMEDECK // ${activeMode.codeName}",
-                            color = activeMode.accent,
+                            text = "GAMEDECK HUD",
+                            color = activeAccent.accent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.2.sp,
@@ -679,30 +505,30 @@ fun FloatingMechaHud(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HudMiniMetric(
-                        label = "FPS",
-                        value = "${stats.fps}",
-                        sub = "LIVE",
-                        accent = activeMode.accent,
+                        label = "DISP",
+                        value = "${stats.displayHz}",
+                        sub = "HZ",
+                        accent = activeAccent.accent,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniMetric(
                         label = "CPU",
-                        value = "${stats.cpuLoad}%",
-                        sub = "${stats.cpuFreqMhz}MHz",
-                        accent = activeMode.accent,
+                        value = stats.cpuLoadPercent?.let { "$it%" } ?: "N/A",
+                        sub = stats.cpuAvgMhz?.let { "${it}MHz" } ?: "LOCKED",
+                        accent = activeAccent.accent,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniMetric(
                         label = "RAM",
-                        value = "${stats.ramLoad}%",
+                        value = "${stats.ramLoadPercent}%",
                         sub = "${stats.ramUsedGb}G",
-                        accent = activeMode.accent,
+                        accent = activeAccent.accent,
                         modifier = Modifier.weight(1f)
                     )
                     HudMiniMetric(
                         label = "TEMP",
-                        value = "${stats.tempC}°",
-                        sub = "BAT",
+                        value = "${stats.formattedTempC}°",
+                        sub = "${stats.batteryPercent}%",
                         accent = WarnAmber,
                         modifier = Modifier.weight(1f)
                     )
@@ -712,15 +538,15 @@ fun FloatingMechaHud(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    EngineMode.values().forEach { item ->
-                        val isSelected = activeMode == item
+                    HudAccent.entries.forEach { item ->
+                        val isSelected = activeAccent == item
                         MechaFrame(
                             accentColor = if (isSelected) item.accent else LineDark,
                             bgColor = if (isSelected) item.dimBg else PanelDark,
                             cutDp = 6.dp,
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { GameDeckEngine.setMode(item) }
+                                .clickable { onSelectAccent(item) }
                         ) {
                             Box(
                                 modifier = Modifier
@@ -731,7 +557,7 @@ fun FloatingMechaHud(
                                 Text(
                                     text = item.title,
                                     color = if (isSelected) item.accent else MutedGrey,
-                                    fontSize = 10.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 1.sp,
                                     fontFamily = FontFamily.Monospace
@@ -760,11 +586,11 @@ fun FloatingMechaHud(
                         onClick = { onToggleDragLock(!dragLocked) }
                     )
                     HudTacticalToggle(
-                        label = "BOOST RAM",
+                        label = "RESET POS",
                         active = false,
                         accent = SuccessGreen,
                         modifier = Modifier.weight(1f),
-                        onClick = { onPurgeRam() }
+                        onClick = { onResetPosition() }
                     )
                 }
             }

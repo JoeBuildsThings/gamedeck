@@ -11,9 +11,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Captures uncaught exceptions from Application startup and any caught errors
- * inside OverlayService, persisting the full stack trace to filesDir (and a
- * mirror copy in getExternalFilesDir) until the user explicitly clears it.
+ * Captures uncaught exceptions and caught service errors inside private filesDir
+ * until the user explicitly clears the report.
  */
 object CrashLog {
 
@@ -50,7 +49,6 @@ object CrashLog {
     fun clear(context: Context) {
         _latestCrash.value = null
         runCatching { File(context.filesDir, FILE_NAME).delete() }
-        runCatching { context.getExternalFilesDir(null)?.let { File(it, FILE_NAME).delete() } }
     }
 
     private fun writeReport(context: Context, source: String, error: Throwable) {
@@ -64,10 +62,5 @@ object CrashLog {
         }
         _latestCrash.value = report
         runCatching { File(context.filesDir, FILE_NAME).writeText(report) }
-        runCatching {
-            context.getExternalFilesDir(null)?.let { dir ->
-                File(dir, FILE_NAME).writeText(report)
-            }
-        }
     }
 }

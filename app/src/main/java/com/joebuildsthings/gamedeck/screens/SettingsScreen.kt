@@ -1,7 +1,8 @@
 package com.joebuildsthings.gamedeck.screens
 
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,24 +10,46 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.joebuildsthings.gamedeck.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.joebuildsthings.gamedeck.BuildConfig
+import com.joebuildsthings.gamedeck.core.state.GameDeckState
+import com.joebuildsthings.gamedeck.ui.components.MechaFrame
 import com.joebuildsthings.gamedeck.ui.theme.*
 
 @Composable
 fun SettingsScreen(onRequestOverlay: () -> Unit) {
     val context = LocalContext.current
-    val activeMode by GameDeckEngine.mode.collectAsState()
-    val overlayOk = Settings.canDrawOverlays(context)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activeAccent by GameDeckState.accent.collectAsState()
+    val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
+
+    var overlayOk by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var batteryWhitelisted by remember {
+        mutableStateOf(powerManager.isIgnoringBatteryOptimizations(context.packageName))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                overlayOk = Settings.canDrawOverlays(context)
+                batteryWhitelisted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         Modifier
@@ -37,7 +60,7 @@ fun SettingsScreen(onRequestOverlay: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "SYSTEM CONFIG // XOS SURVIVAL",
+            text = "SYSTEM CONFIG // PERMISSIONS",
             color = MutedGrey,
             fontSize = 10.sp,
             letterSpacing = 1.8.sp,
@@ -49,31 +72,20 @@ fun SettingsScreen(onRequestOverlay: () -> Unit) {
             label = "FLOATING OVERLAY PERMISSION",
             status = if (overlayOk) "GRANTED" else "REQUIRED",
             ok = overlayOk,
-            accent = activeMode.accent,
+            accent = activeAccent.accent,
             onClick = { onRequestOverlay() }
         )
 
         SettingsRow(
-            label = "BATTERY OPTIMIZATION (XOS WHITELIST)",
-            status = "TAP TO FIX KILL",
-            ok = false,
+            label = "BATTERY OPTIMIZATION EXEMPTION",
+            status = if (batteryWhitelisted) "EXEMPT" else "CONFIGURE",
+            ok = batteryWhitelisted,
             accent = CyberCyan,
             onClick = {
                 runCatching {
-                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                    }
-                    context.startActivity(intent)
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
             }
-        )
-
-        SettingsRow(
-            label = "SHIZUKU SHELL BRIDGE",
-            status = "READY (SYSFS)",
-            ok = true,
-            accent = SuccessGreen,
-            onClick = {}
         )
 
         Spacer(Modifier.height(4.dp))
@@ -86,10 +98,10 @@ fun SettingsScreen(onRequestOverlay: () -> Unit) {
             fontFamily = FontFamily.Monospace
         )
 
-        InfoRow("VERSION", "1.0.4-MECHA", activeMode.accent)
-        InfoRow("PACKAGE", "com.joebuildsthings.gamedeck", activeMode.accent)
-        InfoRow("DEVELOPER", "Master Joe (JoeBuildsThings)", activeMode.accent)
-        InfoRow("ARCHITECTURE", "Compose + WindowManager + Choreographer", activeMode.accent)
+        InfoRow("VERSION", BuildConfig.VERSION_NAME, activeAccent.accent)
+        InfoRow("PACKAGE", BuildConfig.APPLICATION_ID, activeAccent.accent)
+        InfoRow("DEVELOPER", "JoeBuildsThings", activeAccent.accent)
+        InfoRow("ARCHITECTURE", "Compose + WindowManager + IO Coroutines", activeAccent.accent)
     }
 }
 
@@ -121,7 +133,8 @@ private fun SettingsRow(
                 color = InkLight,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.Monospace
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.weight(1f)
             )
             Box(
                 Modifier
