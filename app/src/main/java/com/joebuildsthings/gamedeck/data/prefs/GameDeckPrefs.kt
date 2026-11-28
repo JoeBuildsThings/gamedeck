@@ -9,6 +9,7 @@ object GameDeckPrefs {
     private const val KEY_OVERLAY_Y = "overlay_y"
     private const val KEY_DRAG_LOCKED = "drag_locked"
     private const val KEY_ACCENT = "hud_accent"
+    private const val KEY_PROFILE = "perf_profile"
 
     const val DEFAULT_OVERLAY_X = 32
     const val DEFAULT_OVERLAY_Y = 140
@@ -41,5 +42,12 @@ object GameDeckPrefs {
 
     fun saveAccentName(context: Context, name: String) {
         prefs(context).edit().putString(KEY_ACCENT, name).apply()
+    }
+
+    fun loadProfileName(context: Context): String? =
+        prefs(context).getString(KEY_PROFILE, null)
+
+    fun saveProfileName(context: Context, name: String) {
+        prefs(context).edit().putString(KEY_PROFILE, name).apply()
     }
 }

@@ -12,7 +12,9 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -46,6 +48,8 @@ import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.ui.components.MechaFrame
 import com.joebuildsthings.gamedeck.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,7 +67,6 @@ class OverlayService : Service() {
         private const val CHANNEL_ID = "gamedeck_overlay"
         private const val NOTIFICATION_ID = 1
         private const val TAG = "GameDeck"
-        private const val POLL_INTERVAL_MS = 1500L
     }
 
     private var windowManager: WindowManager? = null
@@ -72,7 +75,14 @@ class OverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Without a handler, any exception thrown by a telemetry sample kills the whole process.
+    private val crashGuard = CoroutineExceptionHandler { _, err ->
+        Log.e(TAG, "Telemetry coroutine failed", err)
+        CrashLog.record(this, "OverlayService.coroutine", err)
+    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashGuard)
     private var pollingJob: Job? = null
     private var screenReceiverRegistered = false
 
@@ -147,6 +157,7 @@ class OverlayService : Service() {
             runCatching { unregisterReceiver(screenReceiver) }
             screenReceiverRegistered = false
         }
+        mainHandler.removeCallbacksAndMessages(null)
         stopTelemetryLoop()
         serviceScope.cancel()
         removeCrosshair()
@@ -159,8 +170,15 @@ class OverlayService : Service() {
         if (pollingJob?.isActive == true) return
         pollingJob = serviceScope.launch {
             while (isActive) {
-                TelemetryRepository.sample(this@OverlayService)
-                delay(POLL_INTERVAL_MS)
+                try {
+                    TelemetryRepository.sample(this@OverlayService)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    // One bad sample (OEM sysfs quirk, binder hiccup) must not take the HUD down.
+                    Log.w(TAG, "Telemetry sample failed", t)
+                }
+                delay(GameDeckState.profile.value.pollMs)
             }
         }
     }
@@ -171,6 +189,7 @@ class OverlayService : Service() {
     }
 
     private fun stopOverlayAndSelf() {
+        mainHandler.removeCallbacksAndMessages(null)
         stopTelemetryLoop()
         removeCrosshair()
         removeOverlay()
@@ -186,9 +205,13 @@ class OverlayService : Service() {
         val bounds = wm.currentWindowMetrics.bounds
         val widthEstimate = if (view.width > 0) view.width else 160
         val heightEstimate = if (view.height > 0) view.height else 64
-        params.x = TelemetryMath.clampCoordinate(params.x, bounds.width(), widthEstimate)
-        params.y = TelemetryMath.clampCoordinate(params.y, bounds.height(), heightEstimate)
-        runCatching { wm.updateViewLayout(view, params) }
+        val newX = TelemetryMath.clampCoordinate(params.x, bounds.width(), widthEstimate)
+        val newY = TelemetryMath.clampCoordinate(params.y, bounds.height(), heightEstimate)
+        if (newX != params.x || newY != params.y) {
+            params.x = newX
+            params.y = newY
+            runCatching { wm.updateViewLayout(view, params) }
+        }
         if (persist) {
             GameDeckPrefs.saveOverlayPosition(this, params.x, params.y)
         }
@@ -262,9 +285,12 @@ class OverlayService : Service() {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 GameDeckTheme {
-                    FloatingMechaHud(
+                    FloatingGameBar(
                         onSelectAccent = { accent ->
                             GameDeckState.setAccent(this@OverlayService, accent)
+                        },
+                        onSelectProfile = { profile ->
+                            GameDeckState.setProfile(this@OverlayService, profile)
                         },
                         onToggleCrosshair = { enabled ->
                             GameDeckState.setCrosshair(enabled)
@@ -278,7 +304,10 @@ class OverlayService : Service() {
                             resetOverlayPosition()
                         },
                         onCloseHud = {
-                            stopOverlayAndSelf()
+                            // Tearing down the window disposes this composition. Doing that
+                            // synchronously inside Compose's own click dispatch is a crash
+                            // waiting to happen, so defer it to the next main loop turn.
+                            mainHandler.post { stopOverlayAndSelf() }
                         }
                     )
                 }
@@ -302,7 +331,17 @@ class OverlayService : Service() {
             runCatching { wm.updateViewLayout(wrapper, params) }
         }
         wrapper.onDragEnd = {
+            // Snap to the nearest screen edge, side game bar style.
+            val currentBounds = wm.currentWindowMetrics.bounds
+            val viewW = if (wrapper.width > 0) wrapper.width else 160
+            val centerX = params.x + viewW / 2
+            params.x = if (centerX < currentBounds.width() / 2) 0 else currentBounds.width() - viewW
+            runCatching { wm.updateViewLayout(wrapper, params) }
             GameDeckPrefs.saveOverlayPosition(this@OverlayService, params.x, params.y)
+        }
+        // Expanding the bar grows the window; keep it on screen when that happens.
+        wrapper.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            clampOverlayIntoBounds(persist = false)
         }
 
         owner.start()
@@ -335,7 +374,7 @@ class OverlayService : Service() {
 
         val reticle = object : View(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(0, 240, 255)
+                color = android.graphics.Color.rgb(31, 123, 255)
                 strokeWidth = 3.5f
                 style = android.graphics.Paint.Style.STROKE
             }
@@ -379,285 +418,5 @@ class OverlayService : Service() {
         overlayView = null
         lifecycleOwner?.destroy()
         lifecycleOwner = null
-    }
-}
-
-@Composable
-fun FloatingMechaHud(
-    onSelectAccent: (HudAccent) -> Unit,
-    onToggleCrosshair: (Boolean) -> Unit,
-    onToggleDragLock: (Boolean) -> Unit,
-    onResetPosition: () -> Unit,
-    onCloseHud: () -> Unit
-) {
-    val activeAccent by GameDeckState.accent.collectAsState()
-    val stats by TelemetryRepository.snapshot.collectAsState()
-    val crosshairOn by GameDeckState.crosshairOn.collectAsState()
-    val dragLocked by GameDeckState.dragLocked.collectAsState()
-    var expanded by remember { mutableStateOf(false) }
-
-    if (!expanded) {
-        MechaFrame(
-            accentColor = activeAccent.accent,
-            bgColor = BgDark.copy(alpha = 0.94f),
-            cutDp = 8.dp,
-            modifier = Modifier.clickable { expanded = true }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        .background(activeAccent.accent)
-                )
-                Text(
-                    text = "${stats.displayHz}HZ",
-                    color = InkLight,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "|",
-                    color = LineBright,
-                    fontSize = 11.sp
-                )
-                Text(
-                    text = "${stats.formattedTempC}°C",
-                    color = activeAccent.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "${stats.ramLoadPercent}%",
-                    color = MutedGrey,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-        }
-    } else {
-        MechaFrame(
-            accentColor = activeAccent.accent,
-            bgColor = BgDark.copy(alpha = 0.96f),
-            cutDp = 12.dp,
-            modifier = Modifier.width(292.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .background(activeAccent.accent)
-                        )
-                        Text(
-                            text = "GAMEDECK HUD",
-                            color = activeAccent.accent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.2.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "[MIN]",
-                            color = CyberCyan,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .clickable { expanded = false }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                        Text(
-                            text = "[OFF]",
-                            color = AccentRedBright,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .clickable { onCloseHud() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HudMiniMetric(
-                        label = "DISP",
-                        value = "${stats.displayHz}",
-                        sub = "HZ",
-                        accent = activeAccent.accent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HudMiniMetric(
-                        label = "CPU",
-                        value = stats.cpuLoadPercent?.let { "$it%" } ?: "N/A",
-                        sub = stats.cpuAvgMhz?.let { "${it}MHz" } ?: "LOCKED",
-                        accent = activeAccent.accent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HudMiniMetric(
-                        label = "RAM",
-                        value = "${stats.ramLoadPercent}%",
-                        sub = "${stats.ramUsedGb}G",
-                        accent = activeAccent.accent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HudMiniMetric(
-                        label = "TEMP",
-                        value = "${stats.formattedTempC}°",
-                        sub = "${stats.batteryPercent}%",
-                        accent = WarnAmber,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HudAccent.entries.forEach { item ->
-                        val isSelected = activeAccent == item
-                        MechaFrame(
-                            accentColor = if (isSelected) item.accent else LineDark,
-                            bgColor = if (isSelected) item.dimBg else PanelDark,
-                            cutDp = 6.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSelectAccent(item) }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = item.title,
-                                    color = if (isSelected) item.accent else MutedGrey,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 1.sp,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    HudTacticalToggle(
-                        label = "RETICLE",
-                        active = crosshairOn,
-                        accent = CyberCyan,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onToggleCrosshair(!crosshairOn) }
-                    )
-                    HudTacticalToggle(
-                        label = "LOCK POS",
-                        active = dragLocked,
-                        accent = WarnAmber,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onToggleDragLock(!dragLocked) }
-                    )
-                    HudTacticalToggle(
-                        label = "RESET POS",
-                        active = false,
-                        accent = SuccessGreen,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onResetPosition() }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HudMiniMetric(
-    label: String,
-    value: String,
-    sub: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .background(PanelDark)
-            .border(1.dp, LineDark)
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            color = MutedGrey,
-            fontSize = 8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-        )
-        Text(
-            text = value,
-            color = InkLight,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace
-        )
-        Text(
-            text = sub,
-            color = accent,
-            fontSize = 8.sp,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-private fun HudTacticalToggle(
-    label: String,
-    active: Boolean,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .background(if (active) accent.copy(alpha = 0.2f) else PanelDark)
-            .border(1.dp, if (active) accent else LineDark)
-            .clickable { onClick() }
-            .padding(vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (active) accent else InkLight,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
     }
 }
