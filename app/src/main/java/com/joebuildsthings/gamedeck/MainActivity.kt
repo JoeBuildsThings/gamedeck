@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -38,6 +39,8 @@ import com.joebuildsthings.gamedeck.screens.GamesScreen
 import com.joebuildsthings.gamedeck.screens.HomeScreen
 import com.joebuildsthings.gamedeck.screens.SettingsScreen
 import com.joebuildsthings.gamedeck.ui.components.MechaFrame
+import com.joebuildsthings.gamedeck.ui.components.NeonStrip
+import com.joebuildsthings.gamedeck.ui.components.gamingBackdrop
 import com.joebuildsthings.gamedeck.ui.theme.*
 
 class MainActivity : ComponentActivity() {
@@ -108,7 +111,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = BgDark
+                    color = Color.Transparent
                 ) {
                     GameDeckApp(
                         onRequestOverlay = { requestOverlayPermission() },
@@ -158,7 +161,7 @@ fun GameDeckApp(
 ) {
     val context = LocalContext.current
     val activeAccent by GameDeckState.accent.collectAsState()
-    val tabs = listOf("HUD", "GAMES", "CONFIG")
+    val tabs = listOf("SPACE", "GAMES", "CONFIG")
     var current by remember { mutableIntStateOf(0) }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -177,14 +180,13 @@ fun GameDeckApp(
     Column(
         Modifier
             .fillMaxSize()
-            .background(BgDark)
+            .gamingBackdrop(activeAccent.accent)
             .windowInsetsPadding(WindowInsets.systemBars)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PanelDark)
-                .border(1.dp, LineDark)
+                .background(PanelDark.copy(alpha = 0.9f))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -208,12 +210,14 @@ fun GameDeckApp(
                 )
             }
             Text(
-                text = "v${BuildConfig.VERSION_NAME}",
+                text = "v${BuildConfig.VERSION_NAME} // ${GameDeckState.profile.collectAsState().value.title}",
                 color = MutedGrey,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace
             )
         }
+
+        NeonStrip(activeAccent.accent)
 
         Box(
             modifier = Modifier
@@ -243,7 +247,7 @@ fun GameDeckApp(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(PanelDark)
+                .background(PanelDark.copy(alpha = 0.9f))
                 .border(1.dp, LineDark)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)

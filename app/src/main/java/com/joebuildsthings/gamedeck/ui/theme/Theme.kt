@@ -5,9 +5,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
 private val DarkScheme = darkColorScheme(
-    primary = AccentRed,
-    onPrimary = BgDark,
-    secondary = AccentRedBright,
+    primary = ElectricBlue,
+    onPrimary = InkLight,
+    secondary = CyberCyan,
     background = BgDark,
     onBackground = InkLight,
     surface = PanelDark,

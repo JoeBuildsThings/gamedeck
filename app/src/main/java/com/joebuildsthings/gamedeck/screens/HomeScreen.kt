@@ -25,7 +25,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.state.HudAccent
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.thermalColor
 import com.joebuildsthings.gamedeck.ui.components.MechaFrame
+import com.joebuildsthings.gamedeck.ui.components.NeonGauge
+import com.joebuildsthings.gamedeck.ui.components.NeonStrip
+import com.joebuildsthings.gamedeck.ui.components.ProfileSelector
+import com.joebuildsthings.gamedeck.ui.components.PulsingDot
 import com.joebuildsthings.gamedeck.ui.components.SegmentedLoadBar
 import com.joebuildsthings.gamedeck.ui.theme.*
 import kotlinx.coroutines.delay
@@ -41,6 +46,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     val activeAccent by GameDeckState.accent.collectAsState()
+    val profile by GameDeckState.profile.collectAsState()
     val overlayRunning by GameDeckState.overlayRunning.collectAsState()
     val stats by TelemetryRepository.snapshot.collectAsState()
 
@@ -50,7 +56,7 @@ fun HomeScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasPermission = Settings.canDrawOverlays(context)
-                scope.launch { TelemetryRepository.sample(context) }
+                scope.launch { safeSample(context) }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -59,7 +65,7 @@ fun HomeScreen(
 
     LaunchedEffect(overlayRunning) {
         while (!overlayRunning) {
-            TelemetryRepository.sample(context)
+            safeSample(context)
             delay(2000L)
         }
     }
@@ -67,78 +73,121 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(BgDark)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Hero: gauge cluster
         MechaFrame(
             accentColor = activeAccent.accent,
-            bgColor = PanelDark,
-            cutDp = 12.dp,
+            bgColor = PanelDark.copy(alpha = 0.85f),
+            cutDp = 16.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .background(activeAccent.accent)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "GAME SPACE",
+                            color = InkLight,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 3.sp,
+                            fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "GAMEDECK // TELEMETRY CORE",
+                            text = "PROFILE // ${profile.title}",
                             color = activeAccent.accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                             letterSpacing = 1.5.sp,
                             fontFamily = FontFamily.Monospace
                         )
                     }
-                    Text(
-                        text = "ANDROID FLOATING OVERLAY CONSOLE",
-                        color = MutedGrey,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
+                    StatusChip(
+                        text = when {
+                            overlayRunning -> "LIVE"
+                            hasPermission -> "STANDBY"
+                            else -> "LOCKED"
+                        },
+                        color = when {
+                            overlayRunning -> SuccessGreen
+                            hasPermission -> activeAccent.accent
+                            else -> WarnAmber
+                        }
                     )
                 }
 
-                Box(
-                    Modifier
-                        .background(activeAccent.dimBg)
-                        .border(1.dp, activeAccent.accent)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                NeonStrip(activeAccent.accent)
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    Text(
-                        text = activeAccent.title,
+                    NeonGauge(
+                        fraction = (stats.cpuLoadPercent ?: 0) / 100f,
+                        value = stats.cpuLoadPercent?.let { "$it" } ?: "--",
+                        unit = stats.cpuAvgMhz?.let { "${it}MHZ" } ?: "LOCKED",
+                        label = "CPU",
                         color = activeAccent.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.5.sp,
-                        fontFamily = FontFamily.Monospace
+                        diameter = 96.dp
+                    )
+                    NeonGauge(
+                        fraction = stats.batteryTempC / 50f,
+                        value = stats.formattedTempC,
+                        unit = "°C",
+                        label = "THERMAL",
+                        color = thermalColor(stats.batteryTempC, activeAccent.accent),
+                        diameter = 96.dp
+                    )
+                    NeonGauge(
+                        fraction = stats.ramLoadPercent / 100f,
+                        value = "${stats.ramLoadPercent}",
+                        unit = "${stats.ramUsedGb}/${stats.ramTotalGb}G",
+                        label = "RAM",
+                        color = activeAccent.accent,
+                        diameter = 96.dp
                     )
                 }
             }
         }
 
+        // Engage button
+        EngageButton(
+            running = overlayRunning,
+            hasPermission = hasPermission,
+            accent = activeAccent.accent,
+            onClick = {
+                if (!hasPermission) onRequestOverlay() else onToggleOverlay(!overlayRunning)
+            }
+        )
+
         SectionHeader(
-            leftTitle = "01 // HUD ACCENT",
+            leftTitle = "01 // PERFORMANCE PROFILE",
+            rightStatus = profile.tagline.uppercase(),
+            accentColor = activeAccent.accent
+        )
+        ProfileSelector(
+            selected = profile,
+            accent = activeAccent.accent,
+            onSelect = { GameDeckState.setProfile(context, it) }
+        )
+
+        SectionHeader(
+            leftTitle = "02 // HUD ACCENT",
             rightStatus = activeAccent.subtitle.uppercase(),
             accentColor = activeAccent.accent
         )
-
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             HudAccent.entries.forEach { item ->
                 HudAccentCard(
@@ -151,127 +200,7 @@ fun HomeScreen(
         }
 
         SectionHeader(
-            leftTitle = "02 // FLOATING HUD SERVICE",
-            rightStatus = if (overlayRunning) "HUD ACTIVE" else if (hasPermission) "STANDBY" else "LOCKED",
-            accentColor = if (overlayRunning) SuccessGreen else if (hasPermission) CyberCyan else WarnAmber
-        )
-
-        MechaFrame(
-            accentColor = if (overlayRunning) activeAccent.accent else LineBright,
-            bgColor = PanelDark,
-            cutDp = 12.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "OVERLAY SERVICE",
-                            color = InkLight,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = when {
-                                !hasPermission -> "PERMISSION REQUIRED: TAP SWITCH TO GRANT"
-                                overlayRunning -> "RUNNING: TAP FLOATING PILL TO EXPAND"
-                                else -> "READY: START FLOATING TELEMETRY PILL"
-                            },
-                            color = when {
-                                !hasPermission -> WarnAmber
-                                overlayRunning -> SuccessGreen
-                                else -> MutedGrey
-                            },
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-
-                    Switch(
-                        checked = overlayRunning,
-                        onCheckedChange = { wantOn ->
-                            if (!hasPermission) {
-                                onRequestOverlay()
-                            } else {
-                                onToggleOverlay(wantOn)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = BgDark,
-                            checkedTrackColor = activeAccent.accent,
-                            uncheckedThumbColor = MutedGrey,
-                            uncheckedTrackColor = LineDark
-                        )
-                    )
-                }
-
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(BgDark)
-                        .border(1.dp, LineDark)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "HUD PILL PREVIEW",
-                            color = MutedGrey,
-                            fontSize = 9.sp,
-                            letterSpacing = 1.5.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = "Tap pill in game for Reticle + Lock",
-                            color = LineBright,
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-
-                    MechaFrame(
-                        accentColor = activeAccent.accent,
-                        bgColor = PanelDark,
-                        cutDp = 6.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                Modifier
-                                    .width(3.dp)
-                                    .height(12.dp)
-                                    .background(activeAccent.accent)
-                            )
-                            Text(
-                                text = "${stats.displayHz}HZ | ${stats.formattedTempC}°C",
-                                color = InkLight,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        SectionHeader(
-            leftTitle = "03 // LIVE DEVICE TELEMETRY",
+            leftTitle = "03 // DEVICE TELEMETRY",
             rightStatus = stats.cpuAvgMhz?.let { "$it MHz" } ?: "SYSFS LOCKED",
             accentColor = activeAccent.accent
         )
@@ -282,39 +211,113 @@ fun HomeScreen(
                 value = "${stats.displayHz}",
                 unit = "HZ",
                 subText = "ACTIVE PANEL RATE",
-                loadPercent = ((stats.displayHz / 120f) * 100f).toInt().coerceIn(25, 100),
+                loadPercent = ((stats.displayHz / 144f) * 100f).toInt().coerceIn(0, 100),
                 accent = activeAccent.accent,
                 modifier = Modifier.weight(1f)
             )
             MechaTelemetryCard(
-                label = "CPU CLOCK",
-                value = stats.cpuLoadPercent?.let { "$it%" } ?: "LOCKED",
-                unit = stats.cpuAvgMhz?.let { "${it}MHz" } ?: "SELINUX",
-                subText = if (stats.cpuLoadPercent != null) "SCALING RATIO" else "KERNEL READ DENIED",
-                loadPercent = stats.cpuLoadPercent ?: 0,
-                accent = activeAccent.accent,
+                label = "BATTERY",
+                value = "${stats.batteryPercent}%",
+                unit = "${stats.formattedTempC}°C",
+                subText = "SAFE LIMIT: 45°C",
+                loadPercent = stats.batteryPercent,
+                accent = if (stats.batteryPercent <= 15) AccentRed else SuccessGreen,
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+}
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MechaTelemetryCard(
-                label = "MEMORY",
-                value = "${stats.ramLoadPercent}%",
-                unit = "${stats.ramUsedGb}/${stats.ramTotalGb}G",
-                subText = "SYSTEM RAM IN USE",
-                loadPercent = stats.ramLoadPercent,
-                accent = CyberCyan,
-                modifier = Modifier.weight(1f)
-            )
-            MechaTelemetryCard(
-                label = "THERMAL",
-                value = "${stats.formattedTempC}°C",
-                unit = "BAT ${stats.batteryPercent}%",
-                subText = "SAFE LIMIT: 45°C",
-                loadPercent = (stats.batteryTempC * 2f).toInt().coerceIn(0, 100),
-                accent = WarnAmber,
-                modifier = Modifier.weight(1f)
+/** Telemetry must never crash the UI; a failed sample just keeps the last snapshot. */
+private suspend fun safeSample(context: android.content.Context) {
+    try {
+        TelemetryRepository.sample(context)
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
+    } catch (ignored: Throwable) {
+        // keep last snapshot
+    }
+}
+
+@Composable
+private fun StatusChip(text: String, color: Color) {
+    Row(
+        Modifier
+            .background(color.copy(alpha = 0.15f))
+            .border(1.dp, color)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        PulsingDot(color, size = 6.dp)
+        Text(
+            text = text,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.5.sp,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+private fun EngageButton(
+    running: Boolean,
+    hasPermission: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val color = when {
+        !hasPermission -> WarnAmber
+        running -> AccentRed
+        else -> accent
+    }
+    MechaFrame(
+        accentColor = color,
+        bgColor = color.copy(alpha = 0.16f),
+        cutDp = 14.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = when {
+                        !hasPermission -> "GRANT OVERLAY ACCESS"
+                        running -> "DISENGAGE GAME BAR"
+                        else -> "ENGAGE GAME BAR"
+                    },
+                    color = InkLight,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = when {
+                        !hasPermission -> "REQUIRED TO DRAW OVER GAMES"
+                        running -> "EDGE TAB ACTIVE // TAP IT IN GAME"
+                        else -> "FLOATING HUD + QUICK TOOLS"
+                    },
+                    color = color,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Text(
+                text = if (running) "■" else "▶",
+                color = color,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Black
             )
         }
     }
@@ -362,14 +365,14 @@ private fun HudAccentCard(
         bgColor = if (selected) item.dimBg else PanelDark,
         cutDp = 10.dp,
         modifier = modifier
-            .height(92.dp)
+            .height(78.dp)
             .clickable { onClick() }
     ) {
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
+                .padding(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -393,7 +396,8 @@ private fun HudAccentCard(
                 Text(
                     text = item.title,
                     color = if (selected) InkLight else MutedGrey,
-                    fontSize = 13.sp,
+                    fontSize = 9.sp,
+                    maxLines = 1,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace
                 )
