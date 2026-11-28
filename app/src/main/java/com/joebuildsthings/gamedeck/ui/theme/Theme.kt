@@ -3,24 +3,27 @@ package com.joebuildsthings.gamedeck.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 
-private val DarkScheme = darkColorScheme(
-    primary = ElectricBlue,
-    onPrimary = InkLight,
-    secondary = CyberCyan,
-    background = BgDark,
-    onBackground = InkLight,
-    surface = PanelDark,
-    onSurface = InkLight,
-    surfaceVariant = PanelDark,
-    onSurfaceVariant = MutedGrey,
-    outline = LineDark,
+private val CarbonScheme = darkColorScheme(
+    primary = BlueFill,
+    onPrimary = Color.White,
+    secondary = BlueText,
+    background = Carbon900,
+    onBackground = TextHigh,
+    surface = Carbon800,
+    onSurface = TextHigh,
+    surfaceVariant = Carbon700,
+    onSurfaceVariant = TextMid,
+    outline = Carbon600,
+    error = Danger
 )
 
 @Composable
 fun GameDeckTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = DarkScheme,
+        colorScheme = CarbonScheme,
+        typography = GameDeckTypography,
         content = content
     )
 }

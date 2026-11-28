@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,21 +21,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -42,12 +30,10 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
-import com.joebuildsthings.gamedeck.core.state.HudAccent
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
-import com.joebuildsthings.gamedeck.ui.components.MechaFrame
-import com.joebuildsthings.gamedeck.ui.theme.*
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -238,9 +224,9 @@ class OverlayService : Service() {
             mgr.createNotificationChannel(ch)
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GameDeck HUD Active")
-            .setContentText("Live device telemetry overlay running")
-            .setSmallIcon(android.R.drawable.ic_menu_info_details)
+            .setContentTitle("GameDeck overlay")
+            .setContentText("Running")
+            .setSmallIcon(R.drawable.ic_stat_gamedeck)
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -285,10 +271,7 @@ class OverlayService : Service() {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 GameDeckTheme {
-                    FloatingGameBar(
-                        onSelectAccent = { accent ->
-                            GameDeckState.setAccent(this@OverlayService, accent)
-                        },
+                    OverlayHud(
                         onSelectProfile = { profile ->
                             GameDeckState.setProfile(this@OverlayService, profile)
                         },
@@ -303,7 +286,7 @@ class OverlayService : Service() {
                         onResetPosition = {
                             resetOverlayPosition()
                         },
-                        onCloseHud = {
+                        onClose = {
                             // Tearing down the window disposes this composition. Doing that
                             // synchronously inside Compose's own click dispatch is a crash
                             // waiting to happen, so defer it to the next main loop turn.
@@ -370,16 +353,19 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
+            // Android 12+ drops touches under an opaque overlay from another app. The reticle sits
+            // exactly where players tap, so keep its window at or under the system limit.
+            alpha = TelemetryMath.passThroughAlpha(maxObscuringOpacity())
         }
 
         val reticle = object : View(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(31, 123, 255)
+                color = android.graphics.Color.rgb(61, 139, 255)
                 strokeWidth = 3.5f
                 style = android.graphics.Paint.Style.STROKE
             }
             private val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(255, 30, 66)
+                color = android.graphics.Color.WHITE
                 style = android.graphics.Paint.Style.FILL
             }
 
@@ -402,6 +388,13 @@ class OverlayService : Service() {
             crosshairView = reticle
         }
     }
+
+    private fun maxObscuringOpacity(): Float =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch ?: 0.8f
+        } else {
+            1f
+        }
 
     private fun removeCrosshair() {
         crosshairView?.let { view ->

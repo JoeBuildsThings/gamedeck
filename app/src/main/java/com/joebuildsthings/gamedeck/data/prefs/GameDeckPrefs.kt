@@ -8,11 +8,11 @@ object GameDeckPrefs {
     private const val KEY_OVERLAY_X = "overlay_x"
     private const val KEY_OVERLAY_Y = "overlay_y"
     private const val KEY_DRAG_LOCKED = "drag_locked"
-    private const val KEY_ACCENT = "hud_accent"
     private const val KEY_PROFILE = "perf_profile"
+    private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
 
-    const val DEFAULT_OVERLAY_X = 32
-    const val DEFAULT_OVERLAY_Y = 140
+    const val DEFAULT_OVERLAY_X = 0
+    const val DEFAULT_OVERLAY_Y = 220
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -37,17 +37,18 @@ object GameDeckPrefs {
         prefs(context).edit().putBoolean(KEY_DRAG_LOCKED, locked).apply()
     }
 
-    fun loadAccentName(context: Context): String? =
-        prefs(context).getString(KEY_ACCENT, null)
-
-    fun saveAccentName(context: Context, name: String) {
-        prefs(context).edit().putString(KEY_ACCENT, name).apply()
-    }
-
     fun loadProfileName(context: Context): String? =
         prefs(context).getString(KEY_PROFILE, null)
 
     fun saveProfileName(context: Context, name: String) {
         prefs(context).edit().putString(KEY_PROFILE, name).apply()
+    }
+
+    /** Notification permission is asked once, the first time the overlay starts. */
+    fun wasNotificationPermissionAsked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+
+    fun markNotificationPermissionAsked(context: Context) {
+        prefs(context).edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
     }
 }

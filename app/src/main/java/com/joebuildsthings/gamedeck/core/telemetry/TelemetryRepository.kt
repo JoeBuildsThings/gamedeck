@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.BatteryManager
+import android.os.PowerManager
 import android.view.Display
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,16 +19,28 @@ import kotlin.math.roundToInt
 
 data class TelemetrySnapshot(
     val displayHz: Int = 60,
-    val cpuLoadPercent: Int? = null,
+    /** Current clock as a share of max clock. Not CPU load: apps cannot read load since Android 8. */
+    val cpuClockPercent: Int? = null,
     val cpuAvgMhz: Int? = null,
     val ramLoadPercent: Int = 0,
     val ramUsedGb: String = "0.0",
     val ramTotalGb: String = "0.0",
     val batteryTempC: Float = 0f,
-    val batteryPercent: Int = 0
+    val batteryPercent: Int = 0,
+    /** PowerManager.THERMAL_STATUS_* value. */
+    val thermalStatus: Int = PowerManager.THERMAL_STATUS_NONE,
+    /** 1.0 means the device is at its throttling threshold. Null when the device does not report it. */
+    val thermalHeadroom: Float? = null
 ) {
     val formattedTempC: String
         get() = String.format(Locale.US, "%.1f", batteryTempC)
+
+    val cpuGhz: String?
+        get() = cpuAvgMhz?.let { String.format(Locale.US, "%.2f", it / 1000f) }
+
+    /** Headroom when available, otherwise a battery temperature estimate on a 25 to 45 °C scale. */
+    val heatFraction: Float
+        get() = TelemetryMath.heatFraction(thermalHeadroom, batteryTempC)
 }
 
 object TelemetryMath {
@@ -44,6 +57,32 @@ object TelemetryMath {
         val maxPos = (containerLength - viewLength.coerceAtLeast(1)).coerceAtLeast(0)
         return value.coerceIn(0, maxPos)
     }
+
+    fun heatFraction(headroom: Float?, batteryTempC: Float): Float =
+        if (headroom != null && !headroom.isNaN()) {
+            headroom.coerceIn(0f, 1f)
+        } else {
+            ((batteryTempC - 25f) / 20f).coerceIn(0f, 1f)
+        }
+
+    fun thermalLabel(status: Int): String = when (status) {
+        PowerManager.THERMAL_STATUS_NONE -> "Normal"
+        PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+        PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+        PowerManager.THERMAL_STATUS_SEVERE -> "Severe"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "Critical"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "Emergency"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "Shutdown"
+        else -> "Unknown"
+    }
+
+    /**
+     * Android 12 blocks touches that pass through another app's overlay unless the window's
+     * alpha is at or below InputManager.getMaximumObscuringOpacityForTouch(). The reticle sits
+     * where players tap, so it must stay under that limit.
+     */
+    fun passThroughAlpha(maxObscuringOpacity: Float): Float =
+        minOf(maxObscuringOpacity, 0.8f).coerceIn(0f, 1f)
 }
 
 object TelemetryRepository {
@@ -72,17 +111,26 @@ object TelemetryRepository {
         val dm = appCtx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val hz = dm.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.roundToInt()?.coerceIn(30, 240) ?: 60
 
-        val (cpuPct, avgMhz) = readCpuFreqOrNull()
+        // Thermal status and headroom need no permission (API 29 and 30). Headroom returns NaN
+        // when polled faster than once a second, so the last good value is kept.
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val status = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+        val freshHeadroom = runCatching { pm.getThermalHeadroom(0) }.getOrNull()
+        val headroom = freshHeadroom?.takeUnless { it.isNaN() } ?: _snapshot.value.thermalHeadroom
+
+        val (clockPct, avgMhz) = readCpuFreqOrNull()
 
         val next = TelemetrySnapshot(
             displayHz = hz,
-            cpuLoadPercent = cpuPct,
+            cpuClockPercent = clockPct,
             cpuAvgMhz = avgMhz,
             ramLoadPercent = ramPct,
             ramUsedGb = String.format(Locale.US, "%.1f", usedMem / gbDivisor),
             ramTotalGb = String.format(Locale.US, "%.1f", totalMem / gbDivisor),
             batteryTempC = tempC,
-            batteryPercent = battPct
+            batteryPercent = battPct,
+            thermalStatus = status,
+            thermalHeadroom = headroom
         )
         _snapshot.value = next
         next
