@@ -92,7 +92,7 @@ jobs:
       - name: Assert certificate matches Frost
         run: |
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          ACTUAL="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | awk -F': ' '/certificate SHA-1 digest/{print $2; exit}')"
+          ACTUAL="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | grep -oiE 'certificate SHA-1 digest: [0-9a-f]{40}' | head -1 | awk '{print tolower($NF)}')"
           echo "Release certificate SHA-1: $ACTUAL"
           if [ "$ACTUAL" != "$EXPECTED_SHA1" ]; then
             echo "::error::Signing certificate $ACTUAL does not match expected $EXPECTED_SHA1"
