@@ -1,154 +1,128 @@
 package com.joebuildsthings.gamedeck.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.joebuildsthings.gamedeck.core.games.InstalledGame
 import com.joebuildsthings.gamedeck.core.games.InstalledGamesRepository
-import com.joebuildsthings.gamedeck.core.state.GameDeckState
-import com.joebuildsthings.gamedeck.ui.components.MechaFrame
-import com.joebuildsthings.gamedeck.ui.theme.*
+import com.joebuildsthings.gamedeck.ui.components.rememberChamfer
+import com.joebuildsthings.gamedeck.ui.theme.BlueText
+import com.joebuildsthings.gamedeck.ui.theme.Carbon700
+import com.joebuildsthings.gamedeck.ui.theme.Carbon800
+import com.joebuildsthings.gamedeck.ui.theme.TextHigh
+import com.joebuildsthings.gamedeck.ui.theme.TextMid
 
 @Composable
-fun GamesScreen(onLaunchOverlayAndGame: (String) -> Unit) {
+fun GamesScreen(onLaunch: (String) -> Unit) {
     val context = LocalContext.current
-    val activeAccent by GameDeckState.accent.collectAsState()
     var games by remember { mutableStateOf<List<InstalledGame>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        games = InstalledGamesRepository.loadInstalledGames(context)
+        games = runCatching { InstalledGamesRepository.loadInstalledGames(context) }.getOrDefault(emptyList())
         loading = false
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgDark)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            MechaFrame(
-                accentColor = activeAccent.accent,
-                bgColor = PanelDark,
-                cutDp = 10.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "GAMEDECK // INSTALLED GAMES",
-                        color = activeAccent.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.5.sp
-                    )
-                    Text(
-                        text = "Starts the floating telemetry HUD and opens the selected game.",
-                        color = MutedGrey,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-            }
+            Text(
+                "Games",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+            )
         }
-
-        if (loading) {
-            item {
+        when {
+            loading -> items(4) { SkeletonRow() }
+            games.isEmpty() -> item {
                 Text(
-                    text = "Scanning installed games...",
-                    color = MutedGrey,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace
+                    "No games found",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextMid,
+                    modifier = Modifier.padding(start = 4.dp)
                 )
             }
-        } else if (games.isEmpty()) {
-            item {
-                MechaFrame(
-                    accentColor = LineDark,
-                    bgColor = PanelDark,
-                    cutDp = 10.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "No apps categorized as games were found on this device.",
-                        color = MutedGrey,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-        } else {
-            items(games, key = { it.packageName }) { game ->
-                MechaFrame(
-                    accentColor = activeAccent.accent,
-                    bgColor = PanelDark,
-                    cutDp = 10.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = game.label,
-                                color = InkLight,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = game.packageName,
-                                color = MutedGrey,
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .background(activeAccent.dimBg)
-                                .border(1.dp, activeAccent.accent)
-                                .clickable { onLaunchOverlayAndGame(game.packageName) }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "LAUNCH",
-                                color = activeAccent.accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace,
-                                letterSpacing = 1.sp
-                            )
-                        }
-                    }
-                }
+            else -> items(games, key = { it.packageName }) { game ->
+                GameRow(game, onClick = { onLaunch(game.packageName) })
             }
         }
+    }
+}
+
+@Composable
+private fun GameRow(game: InstalledGame, onClick: () -> Unit) {
+    val icon = remember(game.packageName) { game.icon?.asImageBitmap() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(10.dp))
+            .background(Carbon800)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Image(bitmap = icon, contentDescription = null, modifier = Modifier.size(44.dp))
+        } else {
+            Box(Modifier.size(44.dp).clip(rememberChamfer(8.dp)).background(Carbon700))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = game.label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextHigh,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text("Play", style = MaterialTheme.typography.labelLarge, color = BlueText)
+    }
+}
+
+@Composable
+private fun SkeletonRow() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(10.dp))
+            .background(Carbon800)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(44.dp).clip(rememberChamfer(8.dp)).background(Carbon700))
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.width(140.dp).height(14.dp).background(Carbon700))
     }
 }

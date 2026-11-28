@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.GameDeck" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#0A0606</item>
-        <item name="android:navigationBarColor">#0A0606</item>
-        <item name="android:windowBackground">#0A0606</item>
+        <item name="android:statusBarColor">#0B0E13</item>
+        <item name="android:navigationBarColor">#12161D</item>
+        <item name="android:windowBackground">#0B0E13</item>
     </style>
 </resources>

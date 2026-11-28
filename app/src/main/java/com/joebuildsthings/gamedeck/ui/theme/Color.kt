@@ -2,35 +2,24 @@ package com.joebuildsthings.gamedeck.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val BgDark = Color(0xFF06070A)
-val PanelDark = Color(0xFF0D1017)
-val PanelElevated = Color(0xFF141923)
-val LineDark = Color(0xFF222A38)
-val LineBright = Color(0xFF334155)
+// Carbon neutral ramp, tinted toward blue. Contrast checked against Carbon900 and Carbon800.
+val Carbon900 = Color(0xFF0B0E13) // app background
+val Carbon800 = Color(0xFF12161D) // panels
+val Carbon700 = Color(0xFF1A1F28) // tracks, pressed, inactive controls
+val Carbon600 = Color(0xFF262D39) // hairlines
 
-val InkLight = Color(0xFFF1F5F9)
-val MutedGrey = Color(0xFF64748B)
+val TextHigh = Color(0xFFE8EDF4) // primary text
+val TextMid = Color(0xFFA3AEBD) // secondary text
+val TextLow = Color(0xFF7A8597) // tertiary text, still 4.5:1 on panels
 
-val AccentRed = Color(0xFFFF1E42)
-val AccentRedBright = Color(0xFFFF4D6A)
-val AccentRedDim = Color(0xFF3B0A14)
+// One accent. Signature is the brand blue for marks and bars, BlueText for text on dark,
+// BlueFill for filled controls that carry white text.
+val Signature = Color(0xFF1F7BFF)
+val BlueText = Color(0xFF3D8BFF)
+val BlueFill = Color(0xFF1766E0)
+val BlueTint = Color(0xFF13284A)
 
-val CyberCyan = Color(0xFF00F0FF)
-val CyberCyanDim = Color(0xFF06343B)
-
-val SuccessGreen = Color(0xFF00E676)
-val SuccessGreenDim = Color(0xFF05331D)
-
-val WarnAmber = Color(0xFFFFB300)
-
-// Game bar palette: red-core gaming phone overlay crossed with orange mecha GT styling
-val BlazeOrange = Color(0xFFFF6B1A)
-val BlazeOrangeDim = Color(0xFF3A1606)
-val NeonViolet = Color(0xFFB04DFF)
-val GlassPanel = Color(0xE6101218)
-val GlassStroke = Color(0x33FFFFFF)
-val GridLine = Color(0x0FFFFFFF)
-
-// Primary brand accent: electric blue
-val ElectricBlue = Color(0xFF1F7BFF)
-val ElectricBlueDim = Color(0xFF07214A)
+// Status only. Never decorative.
+val Ok = Color(0xFF41D49A)
+val Warn = Color(0xFFF5B83D)
+val Danger = Color(0xFFFF5A67)
