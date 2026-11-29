@@ -31,7 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.joebuildsthings.gamedeck.core.state.PerfProfile
+import com.joebuildsthings.gamedeck.core.state.DetectionStatus
+import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.components.Hairline
 import com.joebuildsthings.gamedeck.ui.components.ListRow
 import com.joebuildsthings.gamedeck.ui.components.Panel
@@ -48,13 +49,16 @@ import com.joebuildsthings.gamedeck.ui.theme.Warn
 
 data class ToolboxState(
     val autoSidebar: Boolean,
+    val serviceRunning: Boolean,
+    val detection: DetectionStatus,
     val overlayAllowed: Boolean,
     val usageAllowed: Boolean,
     val focusAllowed: Boolean,
+    val writeSettingsAllowed: Boolean,
+    val shell: ShellState,
     val notificationsAllowed: Boolean,
     val batteryExempt: Boolean,
     val handleLeft: Boolean,
-    val profile: PerfProfile,
     val version: String
 )
 
@@ -63,24 +67,26 @@ class ToolboxActions(
     val onOverlay: () -> Unit,
     val onUsage: () -> Unit,
     val onFocus: () -> Unit,
+    val onWriteSettings: () -> Unit,
+    val onShell: () -> Unit,
     val onNotifications: () -> Unit,
     val onBattery: () -> Unit,
+    val onBackground: () -> Unit,
     val onHandleSide: (Boolean) -> Unit,
-    val onProfile: (PerfProfile) -> Unit,
     val onSource: () -> Unit
 )
 
 @Composable
 fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
     Row(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Column(
             Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SectionLabel("Game sidebar")
+            SectionLabel("Game detection")
             Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 ToggleRow("Auto sidebar", state.autoSidebar, actions.onToggleAutoSidebar)
                 Hairline()
@@ -88,7 +94,13 @@ fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
                 Hairline()
                 ListRow("Usage access", allowed(state.usageAllowed), valueColor = tone(state.usageAllowed), onClick = actions.onUsage)
                 Hairline()
-                ListRow("Do Not Disturb access", allowed(state.focusAllowed), valueColor = tone(state.focusAllowed), onClick = actions.onFocus)
+                ListRow("Detector", if (state.serviceRunning && state.detection.watching) "Watching" else "Stopped",
+                    valueColor = if (state.serviceRunning && state.detection.watching) Ok else Warn)
+                Hairline()
+                ListRow(
+                    "App in front",
+                    state.detection.frontPackage?.let { if (state.detection.frontIsGame) "$it · game" else it } ?: "None yet"
+                )
             }
             SectionLabel("Handle position")
             SegmentedControl(
@@ -101,17 +113,21 @@ fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
             Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SectionLabel("Sampling")
-            SegmentedControl(
-                options = PerfProfile.entries.map { it.label },
-                selectedIndex = state.profile.ordinal,
-                onSelect = { actions.onProfile(PerfProfile.entries[it]) }
-            )
-            SectionLabel("System")
+            SectionLabel("Game tools")
             Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                ListRow("Notifications", allowed(state.notificationsAllowed), onClick = actions.onNotifications)
+                ListRow("Shizuku (FPS and Boost)", shellLabel(state.shell), valueColor = if (state.shell == ShellState.Ready) TextMid else Warn, onClick = actions.onShell)
                 Hairline()
-                ListRow("Battery optimization", if (state.batteryExempt) "Exempt" else "On", onClick = actions.onBattery)
+                ListRow("Do Not Disturb access", allowed(state.focusAllowed), valueColor = tone(state.focusAllowed), onClick = actions.onFocus)
+                Hairline()
+                ListRow("Modify system settings", allowed(state.writeSettingsAllowed), valueColor = tone(state.writeSettingsAllowed), onClick = actions.onWriteSettings)
+            }
+            SectionLabel("Keep it running")
+            Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                ListRow("Battery optimization", if (state.batteryExempt) "Exempt" else "On", valueColor = if (state.batteryExempt) TextMid else Warn, onClick = actions.onBattery)
+                Hairline()
+                ListRow("Autostart and background", "Open", valueColor = BlueText, onClick = actions.onBackground)
+                Hairline()
+                ListRow("Notifications", allowed(state.notificationsAllowed), onClick = actions.onNotifications)
             }
             SectionLabel("About")
             Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
@@ -126,6 +142,12 @@ fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
 
 private fun allowed(ok: Boolean) = if (ok) "Allowed" else "Grant"
 private fun tone(ok: Boolean): Color = if (ok) TextMid else Warn
+private fun shellLabel(state: ShellState) = when (state) {
+    ShellState.Ready -> "Ready"
+    ShellState.NeedsPermission -> "Grant"
+    ShellState.NotRunning -> "Start"
+    ShellState.NotInstalled -> "Install"
+}
 
 @Composable
 private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit) {

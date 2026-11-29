@@ -3,6 +3,7 @@ package com.joebuildsthings.gamedeck
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,10 +12,12 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.input.InputManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -35,17 +38,30 @@ import com.joebuildsthings.gamedeck.core.detect.ForegroundTracker
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
+import com.joebuildsthings.gamedeck.core.perf.Boost
+import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
+import com.joebuildsthings.gamedeck.core.perf.FpsMeter
+import com.joebuildsthings.gamedeck.core.perf.FpsReading
+import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
+import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
+import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
+import com.joebuildsthings.gamedeck.core.sessions.SessionStore
+import com.joebuildsthings.gamedeck.core.state.DetectionStatus
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.state.GameSession
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.shell.Shell
+import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
+import com.joebuildsthings.gamedeck.widget.LastGameWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -58,9 +74,10 @@ import kotlinx.coroutines.withContext
  * Foreground service behind the in game sidebar.
  *
  * Auto mode: polls the foreground app once a second through usage access. When a lobby game
- * comes to the front, the edge handle appears; when anything else does, it goes away.
- * Manual mode: shows the sidebar for one game launched from the lobby, used when usage access
- * is not granted.
+ * comes to the front, the edge handle appears and that game's saved profile is applied; when
+ * anything else comes to the front, every change is undone and the session is saved.
+ * Manual mode: shows the sidebar for one game launched from the lobby when usage access is
+ * not granted.
  */
 class OverlayService : Service() {
 
@@ -73,7 +90,8 @@ class OverlayService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TAG = "GameDeck"
         private const val DETECT_INTERVAL_MS = 1000L
-        private const val LIBRARY_REFRESH_MS = 30_000L
+        private const val LIBRARY_REFRESH_MS = 60_000L
+        private const val FPS_HISTORY = 60
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -86,7 +104,7 @@ class OverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashGuard)
 
     private var detectJob: Job? = null
-    private var telemetryJob: Job? = null
+    private var sampleJob: Job? = null
     private var tracker: ForegroundTracker? = null
     private var libraryPackages: Set<String> = emptySet()
     private var libraryLoadedAt = 0L
@@ -103,17 +121,21 @@ class OverlayService : Service() {
 
     private val session = MutableStateFlow<GameSession?>(null)
     private val panelOpen = MutableStateFlow(false)
+    private val fps = MutableStateFlow<FpsReading?>(null)
+    private val fpsHistory = MutableStateFlow<List<Float>>(emptyList())
+    private var recorder: SessionRecorder? = null
+    private val fpsMeter = FpsMeter()
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false
-                    stopTelemetry()
+                    stopSampling()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
-                    if (session.value != null) startTelemetry()
+                    if (session.value != null) startSampling()
                 }
             }
         }
@@ -155,8 +177,9 @@ class OverlayService : Service() {
             return START_NOT_STICKY
         }
         GameDeckState.setServiceRunning(true)
+        Shell.refreshState()
         when (intent?.action) {
-            ACTION_SHOW -> intent.getStringExtra(EXTRA_PACKAGE)?.let { showFor(it) }
+            ACTION_SHOW -> intent.getStringExtra(EXTRA_PACKAGE)?.let { startSession(it) }
             ACTION_STOP -> {
                 shutdown()
                 return START_NOT_STICKY
@@ -173,7 +196,7 @@ class OverlayService : Service() {
             receiverRegistered = false
         }
         mainHandler.removeCallbacksAndMessages(null)
-        FocusMode.disable(this)
+        restoreSystem()
         removeCrosshair()
         removeSidebar()
         scope.cancel()
@@ -187,6 +210,7 @@ class OverlayService : Service() {
         autoMode = true
         if (detectJob?.isActive == true) return
         tracker = ForegroundTracker(this)
+        GameDeckState.setDetection(DetectionStatus(watching = true))
         detectJob = scope.launch {
             while (isActive) {
                 try {
@@ -202,18 +226,27 @@ class OverlayService : Service() {
     }
 
     private suspend fun tick() {
-        if (!screenOn || !UsageAccess.isGranted(this)) return
+        if (!screenOn) return
+        if (!UsageAccess.isGranted(this)) {
+            GameDeckState.setDetection(DetectionStatus(watching = false))
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (now - libraryLoadedAt > LIBRARY_REFRESH_MS) {
             libraryPackages = GameLibrary.libraryPackages(this)
             libraryLoadedAt = now
         }
         val front = withContext(Dispatchers.IO) { tracker?.poll() } ?: return
+        val isGame = front in libraryPackages
+        GameDeckState.setDetection(DetectionStatus(watching = true, frontPackage = front, frontIsGame = isGame))
         if (front != dismissedPackage) dismissedPackage = null
         val current = session.value?.packageName
         when {
-            front in libraryPackages && front != current && front != dismissedPackage -> showFor(front)
-            front !in libraryPackages && current != null -> endSession()
+            isGame && front != current && front != dismissedPackage -> {
+                if (current != null) endSession(keepService = true)
+                startSession(front)
+            }
+            !isGame && current != null && front != packageName -> endSession(keepService = true)
         }
     }
 
@@ -221,36 +254,74 @@ class OverlayService : Service() {
 
     // region session
 
-    private fun showFor(packageName: String) {
+    private fun startSession(packageName: String) {
         scope.launch {
-            FocusMode.disable(this@OverlayService)
-            session.value = GameLibrary.session(this@OverlayService, packageName, System.currentTimeMillis())
+            val started = System.currentTimeMillis()
+            val game = GameLibrary.session(this@OverlayService, packageName, started)
+            session.value = game
+            recorder = SessionRecorder(game.packageName, game.label, started)
+            fps.value = null
+            fpsHistory.value = emptyList()
             ensureSidebar()
-            startTelemetry()
+            applyProfile(packageName)
+            startSampling()
         }
     }
 
-    private fun endSession() {
+    private suspend fun applyProfile(packageName: String) {
+        val profile = GameProfiles.get(this, packageName)
+        if (profile.focus) FocusMode.enable(this)
+        if (profile.brightnessLock) BrightnessLock.lock(this)
+        if (profile.reticle) showCrosshair()
+        if (profile.boost) Boost.apply(this, packageName)
+    }
+
+    private fun endSession(keepService: Boolean) {
+        val ended = session.value
+        val rec = recorder
         panelOpen.value = false
         session.value = null
-        stopTelemetry()
-        FocusMode.disable(this)
+        recorder = null
+        stopSampling()
+        restoreSystem()
         removeCrosshair()
         removeSidebar()
+        if (ended != null && rec != null) {
+            scope.launch(NonCancellable) {
+                val record = rec.finish(System.currentTimeMillis())
+                if (record != null) {
+                    SessionStore.append(this@OverlayService, record)
+                    GameDeckPrefs.saveLastGame(this@OverlayService, record.packageName, SessionFormat.summary(record))
+                } else {
+                    GameDeckPrefs.saveLastGame(this@OverlayService, ended.packageName, GameDeckPrefs.lastSummary(this@OverlayService))
+                }
+                LastGameWidget.update(this@OverlayService)
+            }
+        }
+        // Manual sessions own the service; once their game ends there is nothing left to watch.
         if (!autoMode) shutdown()
     }
 
     private fun exitForThisGame() {
         dismissedPackage = session.value?.packageName
-        endSession()
+        endSession(keepService = true)
+    }
+
+    /** Undoes every system change a session made. Safe to call more than once. */
+    private fun restoreSystem() {
+        FocusMode.disable(this)
+        BrightnessLock.unlock(this)
+        if (Boost.active.value) {
+            CoroutineScope(Dispatchers.IO).launch { runCatching { Boost.restore() } }
+        }
     }
 
     private fun shutdown() {
         detectJob?.cancel()
         detectJob = null
         session.value = null
-        stopTelemetry()
-        FocusMode.disable(this)
+        stopSampling()
+        restoreSystem()
         removeCrosshair()
         removeSidebar()
         GameDeckState.setServiceRunning(false)
@@ -258,25 +329,41 @@ class OverlayService : Service() {
         stopSelf()
     }
 
-    private fun startTelemetry() {
-        if (telemetryJob?.isActive == true) return
-        telemetryJob = scope.launch {
+    private fun startSampling() {
+        if (sampleJob?.isActive == true) return
+        sampleJob = scope.launch {
             while (isActive) {
                 try {
-                    TelemetryRepository.sample(this@OverlayService)
+                    sampleOnce()
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    Log.w(TAG, "Telemetry sample failed", t)
+                    Log.w(TAG, "Sample failed", t)
                 }
-                delay(GameDeckState.profile.value.pollMs)
+                delay(GameDeckState.SAMPLE_MS)
             }
         }
     }
 
-    private fun stopTelemetry() {
-        telemetryJob?.cancel()
-        telemetryJob = null
+    private suspend fun sampleOnce() {
+        val game = session.value ?: return
+        val stats = TelemetryRepository.sample(this)
+        val reading = fpsMeter.sample(game.packageName)
+        fps.value = reading
+        if (reading != null) fpsHistory.value = (fpsHistory.value + reading.fps).takeLast(FPS_HISTORY)
+        recorder?.add(
+            nowMs = System.currentTimeMillis(),
+            tempC = stats.batteryTempC,
+            battery = stats.batteryPercent,
+            throttling = stats.thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE,
+            fps = reading?.fps,
+            lowFps = reading?.lowFps
+        )
+    }
+
+    private fun stopSampling() {
+        sampleJob?.cancel()
+        sampleJob = null
     }
 
     // endregion
@@ -301,7 +388,9 @@ class OverlayService : Service() {
                     val current by session.collectAsState()
                     val open by panelOpen.collectAsState()
                     val left by GameDeckState.handleLeft.collectAsState()
-                    GameSidebar(current, open, left, sidebarActions)
+                    val reading by fps.collectAsState()
+                    val history by fpsHistory.collectAsState()
+                    GameSidebar(current, open, left, reading, history, sidebarActions)
                 }
             }
         }
@@ -325,17 +414,16 @@ class OverlayService : Service() {
         onDragHandle = ::moveHandle,
         onDragHandleEnd = { sidebarParams?.let { GameDeckPrefs.saveHandleY(this, it.y) } },
         onToggleFocus = ::toggleFocus,
-        onToggleCrosshair = {
-            if (crosshairView == null) showCrosshair() else removeCrosshair()
-        },
+        onToggleBoost = ::toggleBoost,
+        onToggleBrightness = ::toggleBrightness,
+        onToggleCrosshair = ::toggleCrosshair,
         onSwapSide = {
             GameDeckState.setHandleLeft(this, !GameDeckState.handleLeft.value)
             panelOpen.value = false
         },
         // Tearing the window down disposes this composition; never do that inside Compose's
         // own click dispatch. Post it to the next main loop turn instead.
-        onExit = { mainHandler.post { exitForThisGame() } },
-        onSelectProfile = { GameDeckState.setProfile(this, it) }
+        onExit = { mainHandler.post { exitForThisGame() } }
     )
 
     private fun baseParams() = WindowManager.LayoutParams(
@@ -403,17 +491,62 @@ class OverlayService : Service() {
 
     // region tools
 
+    private fun updateProfile(change: (com.joebuildsthings.gamedeck.core.profiles.GameProfile) -> com.joebuildsthings.gamedeck.core.profiles.GameProfile) {
+        val pkg = session.value?.packageName ?: return
+        GameProfiles.update(this, pkg, change)
+    }
+
+    /** Overlay apps may start activities from the background, so settings open directly. */
+    private fun openFromOverlay(intent: Intent) {
+        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        panelOpen.value = false
+    }
+
     private fun toggleFocus() {
         if (FocusMode.active.value) {
             FocusMode.disable(this)
+            updateProfile { it.copy(focus = false) }
+        } else if (FocusMode.enable(this)) {
+            updateProfile { it.copy(focus = true) }
+        } else {
+            openFromOverlay(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+    }
+
+    private fun toggleBrightness() {
+        if (BrightnessLock.active.value) {
+            BrightnessLock.unlock(this)
+            updateProfile { it.copy(brightnessLock = false) }
+        } else if (BrightnessLock.lock(this)) {
+            updateProfile { it.copy(brightnessLock = true) }
+        } else {
+            openFromOverlay(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+        }
+    }
+
+    private fun toggleBoost() {
+        val pkg = session.value?.packageName ?: return
+        if (Shell.state.value != ShellState.Ready) {
+            openFromOverlay(Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_SETUP_SHIZUKU))
             return
         }
-        if (!FocusMode.enable(this)) {
-            // Overlay apps may start activities from the background, so this opens directly.
-            runCatching {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        scope.launch {
+            if (Boost.active.value) {
+                Boost.restore()
+                updateProfile { it.copy(boost = false) }
+            } else if (Boost.apply(this@OverlayService, pkg)) {
+                updateProfile { it.copy(boost = true) }
             }
-            panelOpen.value = false
+        }
+    }
+
+    private fun toggleCrosshair() {
+        if (crosshairView == null) {
+            showCrosshair()
+            updateProfile { it.copy(reticle = true) }
+        } else {
+            removeCrosshair()
+            updateProfile { it.copy(reticle = false) }
         }
     }
 
@@ -491,15 +624,10 @@ class OverlayService : Service() {
                 }
             )
         }
-        val open = android.app.PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            android.app.PendingIntent.FLAG_IMMUTABLE
-        )
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GameDeck")
-            .setContentText("Game sidebar ready")
+            .setContentText("Watching for games")
             .setSmallIcon(R.drawable.ic_stat_gamedeck)
             .setContentIntent(open)
             .setOngoing(true)

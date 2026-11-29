@@ -47,20 +47,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
+import com.joebuildsthings.gamedeck.core.perf.Boost
+import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
+import com.joebuildsthings.gamedeck.core.perf.FpsReading
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.state.GameSession
-import com.joebuildsthings.gamedeck.core.state.PerfProfile
 import com.joebuildsthings.gamedeck.core.state.Stopwatch
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.shell.Shell
+import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.components.AppIcon
 import com.joebuildsthings.gamedeck.ui.components.Glyph
 import com.joebuildsthings.gamedeck.ui.components.GlyphIcon
 import com.joebuildsthings.gamedeck.ui.components.HeadroomBar
+import com.joebuildsthings.gamedeck.ui.components.LineChart
 import com.joebuildsthings.gamedeck.ui.components.RingGauge
-import com.joebuildsthings.gamedeck.ui.components.SegmentedControl
 import com.joebuildsthings.gamedeck.ui.components.ToolTile
 import com.joebuildsthings.gamedeck.ui.components.headroomColor
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
@@ -68,6 +73,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.Motion
+import com.joebuildsthings.gamedeck.ui.theme.Mono
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
@@ -84,34 +90,41 @@ class SidebarActions(
     val onDragHandle: (dy: Float) -> Unit,
     val onDragHandleEnd: () -> Unit,
     val onToggleFocus: () -> Unit,
+    val onToggleBoost: () -> Unit,
+    val onToggleBrightness: () -> Unit,
     val onToggleCrosshair: () -> Unit,
     val onSwapSide: () -> Unit,
-    val onExit: () -> Unit,
-    val onSelectProfile: (PerfProfile) -> Unit
+    val onExit: () -> Unit
 )
 
 /**
- * In game sidebar. Collapsed, the window holds only a slim lit handle on the screen edge.
- * Swiping it inward (or tapping it) expands the window to full screen: a dim scrim plus a
- * full height panel that slides in from the edge. When the slide out finishes, the service
- * shrinks the window back to the handle.
+ * In game sidebar. Collapsed, the window holds only a lit handle on the screen edge. Swiping
+ * it inward (or tapping it) expands the window to full screen: the game dims and two panels
+ * slide in, performance on the left and tools on the right. When the slide out finishes, the
+ * service shrinks the window back to the handle.
  */
 @Composable
-fun GameSidebar(session: GameSession?, panelOpen: Boolean, onLeft: Boolean, actions: SidebarActions) {
-    val panelState = remember { MutableTransitionState(false) }
-    panelState.targetState = panelOpen
+fun GameSidebar(
+    session: GameSession?,
+    panelOpen: Boolean,
+    onLeft: Boolean,
+    fps: FpsReading?,
+    fpsHistory: List<Float>,
+    actions: SidebarActions
+) {
+    val leftState = remember { MutableTransitionState(false) }
+    leftState.targetState = panelOpen
 
-    LaunchedEffect(panelState.isIdle, panelState.currentState) {
-        if (panelState.isIdle && !panelState.currentState) actions.onPanelHidden()
+    LaunchedEffect(leftState.isIdle, leftState.currentState) {
+        if (leftState.isIdle && !leftState.currentState) actions.onPanelHidden()
     }
 
-    val fullyClosed = !panelState.currentState && !panelState.targetState
-    if (fullyClosed) {
-        EdgeHandle(onLeft, actions)
+    if (!leftState.currentState && !leftState.targetState) {
+        EdgeHandle(session, onLeft, actions)
         return
     }
 
-    val scrim by animateFloatAsState(if (panelOpen) 0.45f else 0f, Motion.medium(), label = "scrim")
+    val scrim by animateFloatAsState(if (panelOpen) 0.5f else 0f, Motion.medium(), label = "scrim")
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -120,23 +133,35 @@ fun GameSidebar(session: GameSession?, panelOpen: Boolean, onLeft: Boolean, acti
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { actions.onClose() }
         )
         AnimatedVisibility(
-            visibleState = panelState,
-            enter = slideInHorizontally(Motion.medium()) { if (onLeft) -it else it } + fadeIn(Motion.short()),
-            exit = slideOutHorizontally(Motion.medium()) { if (onLeft) -it else it } + fadeOut(Motion.short()),
-            modifier = Modifier.align(if (onLeft) Alignment.CenterStart else Alignment.CenterEnd)
+            visibleState = leftState,
+            enter = slideInHorizontally(Motion.medium()) { -it } + fadeIn(Motion.short()),
+            exit = slideOutHorizontally(Motion.medium()) { -it } + fadeOut(Motion.short()),
+            modifier = Modifier.align(Alignment.CenterStart)
         ) {
-            SidebarPanel(session, onLeft, actions)
+            PerformancePanel(session, fps, fpsHistory, actions)
+        }
+        AnimatedVisibility(
+            visible = panelOpen,
+            enter = slideInHorizontally(Motion.medium()) { it } + fadeIn(Motion.short()),
+            exit = slideOutHorizontally(Motion.medium()) { it } + fadeOut(Motion.short()),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            ToolsPanel(actions)
         }
     }
 }
 
 @Composable
-private fun EdgeHandle(onLeft: Boolean, actions: SidebarActions) {
-    val slop = with(LocalDensity.current) { 24.dp.toPx() }
-    Box(
+private fun EdgeHandle(session: GameSession?, onLeft: Boolean, actions: SidebarActions) {
+    val slop = with(LocalDensity.current) { 20.dp.toPx() }
+    // Brief label when a game is detected, so the handle is noticed; then just the lit bar.
+    var hint by remember(session?.packageName) { mutableStateOf(session != null) }
+    LaunchedEffect(session?.packageName) {
+        delay(3000)
+        hint = false
+    }
+    Row(
         Modifier
-            .width(30.dp)
-            .height(96.dp)
             .pointerInput(onLeft) {
                 var dx = 0f
                 detectDragGestures(
@@ -155,44 +180,55 @@ private fun EdgeHandle(onLeft: Boolean, actions: SidebarActions) {
                     }
                 }
             }
-            .pointerInput(Unit) { detectTapGestures(onTap = { actions.onOpen() }) },
-        contentAlignment = if (onLeft) Alignment.CenterStart else Alignment.CenterEnd
+            .pointerInput(Unit) { detectTapGestures(onTap = { actions.onOpen() }) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .width(6.dp)
-                .height(72.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Brush.verticalGradient(listOf(Signature, Cyan, Signature)))
-        )
+        val bar = @Composable {
+            Box(
+                Modifier
+                    .padding(horizontal = 4.dp)
+                    .width(8.dp)
+                    .height(80.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Brush.verticalGradient(listOf(Signature, Cyan, Signature)))
+            )
+        }
+        val label = @Composable {
+            if (hint) {
+                Text(
+                    "GameDeck",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextHigh,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Carbon800.copy(alpha = 0.92f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            } else {
+                Spacer(Modifier.width(16.dp))
+            }
+        }
+        if (onLeft) {
+            bar()
+            label()
+        } else {
+            label()
+            bar()
+        }
     }
 }
 
 @Composable
-private fun SidebarPanel(session: GameSession?, onLeft: Boolean, actions: SidebarActions) {
-    val stats by TelemetryRepository.snapshot.collectAsState()
-    val profile by GameDeckState.profile.collectAsState()
-    val crosshair by GameDeckState.crosshairOn.collectAsState()
-    val focus by FocusMode.active.collectAsState()
-    val stopwatchRunning by Stopwatch.running.collectAsState()
-    var showStopwatch by remember { mutableStateOf(stopwatchRunning) }
-
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(if (showStopwatch) 100L else 1000L)
-        }
-    }
-
+private fun PanelColumn(fromLeft: Boolean, content: @Composable () -> Unit) {
     Column(
         Modifier
-            .width(320.dp)
+            .width(300.dp)
             .fillMaxHeight()
             .background(Carbon800.copy(alpha = 0.97f))
             .drawBehind {
                 // Lit inner edge on the side facing the game.
-                val x = if (onLeft) size.width - 1.dp.toPx() else 0f
+                val x = if (fromLeft) size.width - 1.dp.toPx() else 0f
                 drawLine(
                     Brush.verticalGradient(listOf(Color.Transparent, Signature, Cyan, Signature, Color.Transparent)),
                     Offset(x, 0f), Offset(x, size.height), 2.dp.toPx()
@@ -200,30 +236,75 @@ private fun SidebarPanel(session: GameSession?, onLeft: Boolean, actions: Sideba
             }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) { content() }
+}
+
+@Composable
+private fun PerformancePanel(session: GameSession?, fps: FpsReading?, history: List<Float>, actions: SidebarActions) {
+    val stats by TelemetryRepository.snapshot.collectAsState()
+    val shell by Shell.state.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    PanelColumn(fromLeft = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AppIcon(session?.icon, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(session?.label ?: "GameDeck", style = MaterialTheme.typography.titleMedium, color = TextHigh, maxLines = 1)
                 Text(
-                    text = session?.let { "Session " + PlayTime.clock(now - it.startedAtMs) } ?: "",
+                    session?.let { "Session " + PlayTime.clock(now - it.startedAtMs) } ?: "",
                     style = NumStyle.Small,
                     color = TextMid
                 )
             }
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable { actions.onClose() },
-                contentAlignment = Alignment.Center
-            ) { GlyphIcon(Glyph.Close, TextMid) }
+        }
+
+        if (shell == ShellState.Ready) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    fps?.fps?.toInt()?.toString() ?: "0",
+                    fontFamily = Mono,
+                    fontSize = 52.sp,
+                    lineHeight = 54.sp,
+                    color = TextHigh
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.padding(bottom = 6.dp)) {
+                    Text("FPS", style = MaterialTheme.typography.labelLarge, color = Cyan)
+                    Text(
+                        "1% low ${fps?.lowFps?.toInt() ?: 0}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextLow
+                    )
+                }
+            }
+            LineChart(history, Modifier.fillMaxWidth().height(56.dp), minValue = 0f)
+        } else {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Carbon700)
+                    .clickable(onClick = actions.onToggleBoost)
+                    .padding(12.dp)
+            ) {
+                Text("FPS needs Shizuku", style = MaterialTheme.typography.labelLarge, color = TextHigh)
+                Text("Tap to set up", style = MaterialTheme.typography.labelSmall, color = Cyan)
+            }
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            RingGauge((stats.cpuClockPercent ?: 0) / 100f, stats.cpuGhz ?: "N/A", "CPU GHz", diameter = 56.dp)
-            RingGauge(stats.ramLoadPercent / 100f, "${stats.ramLoadPercent}%", "Memory", diameter = 56.dp)
-            RingGauge(stats.heatFraction, stats.formattedTempC, "Temp °C", color = headroomColor(stats.heatFraction), diameter = 56.dp)
-            RingGauge(stats.batteryPercent / 100f, "${stats.batteryPercent}%", "Battery", color = if (stats.batteryPercent <= 15) Danger else Signature, diameter = 56.dp)
+            RingGauge((stats.cpuClockPercent ?: 0) / 100f, stats.cpuGhz ?: "N/A", "CPU GHz", diameter = 54.dp)
+            RingGauge(stats.ramLoadPercent / 100f, "${stats.ramLoadPercent}%", "Memory", diameter = 54.dp)
+            RingGauge(stats.heatFraction, stats.formattedTempC, "Temp", color = headroomColor(stats.heatFraction), diameter = 54.dp)
+            RingGauge(stats.batteryPercent / 100f, "${stats.batteryPercent}%", "Battery", color = if (stats.batteryPercent <= 15) Danger else Signature, diameter = 54.dp)
         }
 
         Column {
@@ -238,19 +319,45 @@ private fun SidebarPanel(session: GameSession?, onLeft: Boolean, actions: Sideba
             Spacer(Modifier.height(8.dp))
             HeadroomBar(stats.heatFraction)
         }
+    }
+}
 
+@Composable
+private fun ToolsPanel(actions: SidebarActions) {
+    val crosshair by GameDeckState.crosshairOn.collectAsState()
+    val focus by FocusMode.active.collectAsState()
+    val boost by Boost.active.collectAsState()
+    val brightness by BrightnessLock.active.collectAsState()
+    val shell by Shell.state.collectAsState()
+    val stopwatchRunning by Stopwatch.running.collectAsState()
+    var showTimer by remember { mutableStateOf(stopwatchRunning) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(showTimer) {
+        while (showTimer) {
+            now = System.currentTimeMillis()
+            delay(100L)
+        }
+    }
+
+    PanelColumn(fromLeft = false) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tools", style = MaterialTheme.typography.titleMedium, color = TextHigh, modifier = Modifier.weight(1f))
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable { actions.onClose() },
+                contentAlignment = Alignment.Center
+            ) { GlyphIcon(Glyph.Close, TextMid) }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolTile(Glyph.Bolt, "Boost", boost, actions.onToggleBoost, Modifier.weight(1f), locked = shell != ShellState.Ready)
             ToolTile(Glyph.Moon, "Focus", focus, actions.onToggleFocus, Modifier.weight(1f))
-            ToolTile(Glyph.Reticle, "Reticle", crosshair, actions.onToggleCrosshair, Modifier.weight(1f))
-            ToolTile(Glyph.Timer, "Timer", showStopwatch, { showStopwatch = !showStopwatch }, Modifier.weight(1f))
+            ToolTile(Glyph.Sun, "Brightness", brightness, actions.onToggleBrightness, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolTile(Glyph.Reticle, "Reticle", crosshair, actions.onToggleCrosshair, Modifier.weight(1f))
+            ToolTile(Glyph.Timer, "Timer", showTimer, { showTimer = !showTimer }, Modifier.weight(1f))
             ToolTile(Glyph.Swap, "Swap side", false, actions.onSwapSide, Modifier.weight(1f))
-            ToolTile(Glyph.Power, "Exit", false, actions.onExit, Modifier.weight(1f), tint = Danger)
-            Spacer(Modifier.weight(1f))
         }
-
-        if (showStopwatch) {
+        if (showTimer) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -274,15 +381,9 @@ private fun SidebarPanel(session: GameSession?, onLeft: Boolean, actions: Sideba
                 )
             }
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Sampling", style = MaterialTheme.typography.labelMedium, color = TextLow)
-            SegmentedControl(
-                options = PerfProfile.entries.map { it.label },
-                selectedIndex = profile.ordinal,
-                onSelect = { actions.onSelectProfile(PerfProfile.entries[it]) },
-                height = 38.dp
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToolTile(Glyph.Power, "Exit", false, actions.onExit, Modifier.weight(1f), tint = Danger)
+            Spacer(Modifier.weight(2f))
         }
     }
 }

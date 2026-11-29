@@ -7,16 +7,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * How often the sidebar samples the device. CPU governors cannot be changed without root,
- * so this controls what the app can honestly control: polling cadence and its battery cost.
- */
-enum class PerfProfile(val label: String, val pollMs: Long) {
-    ECO("Eco", 3000L),
-    BALANCED("Balanced", 1500L),
-    FAST("Fast", 750L)
-}
-
 /** The game currently in front, as seen by the overlay service. */
 data class GameSession(
     val packageName: String,
@@ -25,9 +15,16 @@ data class GameSession(
     val startedAtMs: Long
 )
 
+/** Live detection status, shown in Toolbox so a missed game can be diagnosed. */
+data class DetectionStatus(
+    val watching: Boolean = false,
+    val frontPackage: String? = null,
+    val frontIsGame: Boolean = false
+)
+
 object GameDeckState {
-    private val _profile = MutableStateFlow(PerfProfile.BALANCED)
-    val profile: StateFlow<PerfProfile> = _profile.asStateFlow()
+    /** Sampling interval while a game is open. One second keeps rings live at negligible cost. */
+    const val SAMPLE_MS = 1000L
 
     private val _serviceRunning = MutableStateFlow(false)
     val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
@@ -41,16 +38,12 @@ object GameDeckState {
     private val _handleLeft = MutableStateFlow(false)
     val handleLeft: StateFlow<Boolean> = _handleLeft.asStateFlow()
 
+    private val _detection = MutableStateFlow(DetectionStatus())
+    val detection: StateFlow<DetectionStatus> = _detection.asStateFlow()
+
     fun init(context: Context) {
-        PerfProfile.entries.firstOrNull { it.name == GameDeckPrefs.loadProfileName(context) }
-            ?.let { _profile.value = it }
         _autoDetect.value = GameDeckPrefs.isAutoDetect(context)
         _handleLeft.value = GameDeckPrefs.isHandleLeft(context)
-    }
-
-    fun setProfile(context: Context, newProfile: PerfProfile) {
-        _profile.value = newProfile
-        GameDeckPrefs.saveProfileName(context, newProfile.name)
     }
 
     fun setAutoDetect(context: Context, enabled: Boolean) {
@@ -65,6 +58,11 @@ object GameDeckState {
 
     fun setServiceRunning(running: Boolean) {
         _serviceRunning.value = running
+        if (!running) _detection.value = DetectionStatus()
+    }
+
+    fun setDetection(status: DetectionStatus) {
+        _detection.value = status
     }
 
     fun setCrosshair(enabled: Boolean) {

@@ -1,6 +1,6 @@
 # GameDeck
 
-**A game space for any Android phone.** A landscape game lobby for your installed games, and an in game sidebar that appears by itself when a game opens. Swipe the lit edge handle for live stats, Do Not Disturb, a reticle and a stopwatch, the way gaming phones like REDMAGIC and Infinix GT do it.
+**A game space for any Android phone.** A landscape game lobby for your games, and an in game sidebar that appears by itself when a game opens. Swipe the lit edge handle and two panels slide out: live FPS and device stats on one side, game tools on the other.
 
 [![Build](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml/badge.svg)](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml)
 &nbsp;Android 11 and newer &nbsp;·&nbsp; Kotlin &nbsp;·&nbsp; Jetpack Compose &nbsp;·&nbsp; No internet permission
@@ -9,13 +9,19 @@
 
 ## What it does
 
-* **Game Lobby.** Your games in a list on the left, the selected one featured on a lit platform with HUD rings behind it, and a Start game control on the right. Live CPU, memory, temperature and refresh rate rings sit in the top bar.
-* **Add any app.** Games that declare themselves are found automatically. Emulators, cloud gaming apps or anything else can be added by hand, and anything can be removed.
-* **Auto sidebar.** When a lobby game comes to the front, a slim handle lights up on the screen edge. Swipe it inward and a full height panel slides out.
-* **In game tools.** Stat rings, thermal headroom, Focus (Do Not Disturb that restores your own setting afterwards), a center reticle that never blocks taps, a stopwatch, and a handle that moves to either edge.
-* **Play time.** Weekly play time per game, read from Android's own usage stats.
+* **Game Lobby.** Your games in a list on the left, the GameDeck emblem in the centre, and the selected game's title, play time, last session and Start control on the right.
+* **Auto detection.** Open a game from anywhere and the edge handle lights up. Leave it and every change is undone.
+* **Real FPS.** Through Shizuku, the sidebar reads the game's actual frame times from the system compositor: live FPS, 1% lows and a graph.
+* **Boost.** Through Shizuku: maximum refresh rate, Android performance game mode and background cleanup, all restored when the game closes.
+* **Per game profiles.** Each game remembers Boost, Focus (Do Not Disturb), brightness lock and reticle, and applies them on launch.
+* **Session reports.** Every session is recorded: duration, average and peak temperature, throttling time, battery drain per hour and FPS, with a temperature chart.
+* **Home screen widget.** Your last game and its last session, one tap to play.
 
 ## Engineering highlights
+
+**Honest performance tools.** A normal app cannot change CPU or GPU clocks, so GameDeck does not pretend to. Boost only uses what Android exposes to shell level access through Shizuku, records every value it changes, and puts each one back when the game closes. FPS is counted from present timestamps in `dumpsys SurfaceFlinger --latency`, with the parser covered by unit tests.
+
+**Light by design.** No blur filters or looping animations in the lobby; icons are cached per package version; live stats run only while the app is on screen; the detector costs one usage events query a second.
 
 **Game detection without root or accessibility.**
 * A foreground service replays `UsageEvents.ACTIVITY_RESUMED` once a second through usage access, with a small overlapping window so late events are never missed.
@@ -90,12 +96,14 @@ flowchart LR
 
 | Permission | Why | When it is asked |
 |---|---|---|
-| Display over other apps | Draws the sidebar and reticle over games | Turning on Auto sidebar, or the first game start |
-| Usage access | Knows which app is in front, and shows play time | Turning on Auto sidebar |
+| Display over other apps | Draws the sidebar and reticle over games | Turning on game detection |
+| Usage access | Knows which app is in front, and shows play time | Turning on game detection |
 | Foreground service (special use) | Keeps detection alive while you play | Granted at install |
+| Shizuku (optional) | Real FPS and Boost, with adb level access and no root | Tapping Boost or the Shizuku row |
 | Do Not Disturb access (optional) | Lets Focus silence notifications in game | First tap on Focus |
-| Notifications | Shows the "sidebar ready" notification | First game start. Everything works without it. |
-| Battery optimization (optional) | Stops aggressive OEM battery savers from killing detection | Only if you open it in Toolbox |
+| Modify system settings (optional) | Lets the brightness lock turn adaptive brightness off | First tap on Brightness |
+| Notifications | Shows the "watching for games" notification | First game start. Everything works without it. |
+| Run at startup | Restarts detection after a reboot | Granted at install |
 
 **Deliberately not requested:** internet access, accessibility services, `QUERY_ALL_PACKAGES`, root.
 
@@ -115,10 +123,9 @@ Release builds read signing details from `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `
 
 ## Roadmap
 
-* Real in game FPS through Shizuku and SurfaceFlinger frame stats
-* Game cover art (needs network access, so it would be opt in)
-* Start detection after reboot
-* Target API 36
+* Custom game covers through the Photo Picker
+* Screenshot tests with Paparazzi, generated README screenshots
+* Kotlin 2 and target API 36
 
 ## Credits
 

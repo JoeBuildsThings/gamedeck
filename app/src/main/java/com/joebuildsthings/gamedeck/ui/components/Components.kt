@@ -294,7 +294,7 @@ fun HeadroomBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Glyph { Reticle, Lock, Reset, Power, Collapse, Moon, Timer, Swap, Plus, Gear, Info, Chevron, Close, Check }
+enum class Glyph { Reticle, Lock, Reset, Power, Collapse, Moon, Timer, Swap, Plus, Gear, Info, Chevron, Close, Check, Home, Grid, Bolt, Sun, History }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
@@ -385,6 +385,50 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
         Glyph.Check -> {
             line(0.18f, 0.52f, 0.42f, 0.76f)
             line(0.42f, 0.76f, 0.84f, 0.28f)
+        }
+        Glyph.Home -> {
+            line(0.12f, 0.5f, 0.5f, 0.16f)
+            line(0.5f, 0.16f, 0.88f, 0.5f)
+            drawRect(color, Offset(w * 0.24f, h * 0.46f), Size(w * 0.52f, h * 0.4f), style = s)
+        }
+        Glyph.Grid -> {
+            drawRect(color, Offset(w * 0.14f, h * 0.14f), Size(w * 0.3f, h * 0.3f), style = s)
+            drawRect(color, Offset(w * 0.56f, h * 0.14f), Size(w * 0.3f, h * 0.3f), style = s)
+            drawRect(color, Offset(w * 0.14f, h * 0.56f), Size(w * 0.3f, h * 0.3f), style = s)
+            drawRect(color, Offset(w * 0.56f, h * 0.56f), Size(w * 0.3f, h * 0.3f), style = s)
+        }
+        Glyph.Bolt -> {
+            val bolt = Path().apply {
+                moveTo(w * 0.58f, h * 0.06f)
+                lineTo(w * 0.24f, h * 0.56f)
+                lineTo(w * 0.5f, h * 0.56f)
+                lineTo(w * 0.42f, h * 0.94f)
+                lineTo(w * 0.76f, h * 0.42f)
+                lineTo(w * 0.5f, h * 0.42f)
+                close()
+            }
+            drawPath(bolt, color, style = s)
+        }
+        Glyph.Sun -> {
+            drawCircle(color, radius = w * 0.18f, style = s)
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0 + 22.5)
+                val cx = kotlin.math.cos(a).toFloat()
+                val cy = kotlin.math.sin(a).toFloat()
+                drawLine(
+                    color,
+                    Offset(w * (0.5f + cx * 0.3f), h * (0.5f + cy * 0.3f)),
+                    Offset(w * (0.5f + cx * 0.44f), h * (0.5f + cy * 0.44f)),
+                    stroke,
+                    StrokeCap.Round
+                )
+            }
+        }
+        Glyph.History -> {
+            drawArc(color, 300f, 300f, false, Offset(w * 0.12f, h * 0.12f), Size(w * 0.76f, h * 0.76f), style = s)
+            line(0.5f, 0.3f, 0.5f, 0.52f)
+            line(0.5f, 0.52f, 0.66f, 0.62f)
+            line(0.12f, 0.2f, 0.16f, 0.4f)
         }
     }
 }
