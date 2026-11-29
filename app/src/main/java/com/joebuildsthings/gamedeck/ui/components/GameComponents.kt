@@ -77,7 +77,12 @@ fun Modifier.glowBorder(
     intensity: Float = 1f
 ): Modifier = this.drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
-    val path = Path().apply { addOutline(outline) }
+    // Compose 1.7 has no Path.addOutline, so convert each outline kind by hand.
+    val path = when (outline) {
+        is Outline.Generic -> outline.path
+        is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+        is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+    }
     val strokePx = stroke.toPx()
     // Resolve outside apply: inside it, `color` would mean the framework Paint's own property.
     val glowArgb = color.copy(alpha = 0.75f * intensity).toArgb()
