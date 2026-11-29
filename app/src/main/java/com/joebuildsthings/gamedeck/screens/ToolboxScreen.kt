@@ -1,0 +1,155 @@
+package com.joebuildsthings.gamedeck.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.joebuildsthings.gamedeck.core.state.PerfProfile
+import com.joebuildsthings.gamedeck.ui.components.Hairline
+import com.joebuildsthings.gamedeck.ui.components.ListRow
+import com.joebuildsthings.gamedeck.ui.components.Panel
+import com.joebuildsthings.gamedeck.ui.components.SectionLabel
+import com.joebuildsthings.gamedeck.ui.components.SegmentedControl
+import com.joebuildsthings.gamedeck.ui.theme.BlueText
+import com.joebuildsthings.gamedeck.ui.theme.Carbon600
+import com.joebuildsthings.gamedeck.ui.theme.Motion
+import com.joebuildsthings.gamedeck.ui.theme.Ok
+import com.joebuildsthings.gamedeck.ui.theme.Signature
+import com.joebuildsthings.gamedeck.ui.theme.TextHigh
+import com.joebuildsthings.gamedeck.ui.theme.TextMid
+import com.joebuildsthings.gamedeck.ui.theme.Warn
+
+data class ToolboxState(
+    val autoSidebar: Boolean,
+    val overlayAllowed: Boolean,
+    val usageAllowed: Boolean,
+    val focusAllowed: Boolean,
+    val notificationsAllowed: Boolean,
+    val batteryExempt: Boolean,
+    val handleLeft: Boolean,
+    val profile: PerfProfile,
+    val version: String
+)
+
+class ToolboxActions(
+    val onToggleAutoSidebar: () -> Unit,
+    val onOverlay: () -> Unit,
+    val onUsage: () -> Unit,
+    val onFocus: () -> Unit,
+    val onNotifications: () -> Unit,
+    val onBattery: () -> Unit,
+    val onHandleSide: (Boolean) -> Unit,
+    val onProfile: (PerfProfile) -> Unit,
+    val onSource: () -> Unit
+)
+
+@Composable
+fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Column(
+            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionLabel("Game sidebar")
+            Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                ToggleRow("Auto sidebar", state.autoSidebar, actions.onToggleAutoSidebar)
+                Hairline()
+                ListRow("Overlay", allowed(state.overlayAllowed), valueColor = tone(state.overlayAllowed), onClick = actions.onOverlay)
+                Hairline()
+                ListRow("Usage access", allowed(state.usageAllowed), valueColor = tone(state.usageAllowed), onClick = actions.onUsage)
+                Hairline()
+                ListRow("Do Not Disturb access", allowed(state.focusAllowed), valueColor = tone(state.focusAllowed), onClick = actions.onFocus)
+            }
+            SectionLabel("Handle position")
+            SegmentedControl(
+                options = listOf("Left edge", "Right edge"),
+                selectedIndex = if (state.handleLeft) 0 else 1,
+                onSelect = { actions.onHandleSide(it == 0) }
+            )
+        }
+        Column(
+            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionLabel("Sampling")
+            SegmentedControl(
+                options = PerfProfile.entries.map { it.label },
+                selectedIndex = state.profile.ordinal,
+                onSelect = { actions.onProfile(PerfProfile.entries[it]) }
+            )
+            SectionLabel("System")
+            Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                ListRow("Notifications", allowed(state.notificationsAllowed), onClick = actions.onNotifications)
+                Hairline()
+                ListRow("Battery optimization", if (state.batteryExempt) "Exempt" else "On", onClick = actions.onBattery)
+            }
+            SectionLabel("About")
+            Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                ListRow("Version", state.version)
+                Hairline()
+                ListRow("Source code", "GitHub", valueColor = BlueText, onClick = actions.onSource)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+private fun allowed(ok: Boolean) = if (ok) "Allowed" else "Grant"
+private fun tone(ok: Boolean): Color = if (ok) TextMid else Warn
+
+@Composable
+private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit) {
+    val track by animateColorAsState(if (on) Signature else Carbon600, Motion.short(), label = "track")
+    val knob by animateDpAsState(if (on) 20.dp else 0.dp, Motion.short(), label = "knob")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = TextHigh, modifier = Modifier.weight(1f))
+        Text(if (on) "On" else "Off", style = MaterialTheme.typography.labelMedium, color = if (on) Ok else TextMid)
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(44.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(track)
+                .padding(2.dp)
+        ) {
+            Box(Modifier.offset(x = knob).size(20.dp).clip(CircleShape).background(Color.White))
+        }
+    }
+}

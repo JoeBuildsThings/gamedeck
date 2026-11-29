@@ -1,6 +1,6 @@
 # GameDeck
 
-**A performance overlay and game launcher for Android.** A slim tab on the edge of the screen shows live device stats over any game. Tap it for thermal headroom, memory and in game tools.
+**A game space for any Android phone.** A landscape game lobby for your installed games, and an in game sidebar that appears by itself when a game opens. Swipe the lit edge handle for live stats, Do Not Disturb, a reticle and a stopwatch, the way gaming phones like REDMAGIC and Infinix GT do it.
 
 [![Build](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml/badge.svg)](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml)
 &nbsp;Android 11 and newer &nbsp;·&nbsp; Kotlin &nbsp;·&nbsp; Jetpack Compose &nbsp;·&nbsp; No internet permission
@@ -9,18 +9,24 @@
 
 ## What it does
 
-* **Edge HUD.** Refresh rate, battery temperature and CPU clock in a tab that snaps to either screen edge. Tap to open the full panel.
-* **Thermal headroom.** Reads Android's own throttling forecast, so the bar warns you before the phone slows down, not after.
-* **Game launcher.** Lists your installed games with their icons and opens them with the overlay already running.
-* **Reticle.** A center crosshair that never blocks your taps.
-* **Sampling profiles.** Eco, Balanced and Fast trade update speed for battery.
+* **Game Lobby.** Your games in a list on the left, the selected one featured on a lit platform with HUD rings behind it, and a Start game control on the right. Live CPU, memory, temperature and refresh rate rings sit in the top bar.
+* **Add any app.** Games that declare themselves are found automatically. Emulators, cloud gaming apps or anything else can be added by hand, and anything can be removed.
+* **Auto sidebar.** When a lobby game comes to the front, a slim handle lights up on the screen edge. Swipe it inward and a full height panel slides out.
+* **In game tools.** Stat rings, thermal headroom, Focus (Do Not Disturb that restores your own setting afterwards), a center reticle that never blocks taps, a stopwatch, and a handle that moves to either edge.
+* **Play time.** Weekly play time per game, read from Android's own usage stats.
 
 ## Engineering highlights
+
+**Game detection without root or accessibility.**
+* A foreground service replays `UsageEvents.ACTIVITY_RESUMED` once a second through usage access, with a small overlapping window so late events are never missed.
+* Accessibility services were ruled out: Android 13 and 15 lock them behind restricted settings for apps installed outside a store.
+* Leaving a game, opening recents or turning the screen off hides the sidebar and pauses sampling, so the service costs almost nothing between games.
 
 **An overlay that survives Android 12 through 15.**
 * Android 12 drops touches that pass through another app's opaque overlay. The reticle window's alpha is bound to `InputManager.getMaximumObscuringOpacityForTouch()`, so taps under it still reach the game.
 * The HUD runs in a `specialUse` foreground service with the Android 14 subtype property. It only starts from the visible activity, which satisfies the Android 15 rule for apps that hold the overlay permission.
 * Compose renders inside a raw `WindowManager` window with its own lifecycle, ViewModel store and saved state owner.
+* The sidebar window is a small handle until opened, then grows to full screen with a scrim so taps cannot leak into the game. It shrinks back only after the slide out animation finishes.
 
 **Crash containment.**
 * The telemetry loop runs under a `CoroutineExceptionHandler`, so one bad sensor read cannot take the process down.
@@ -37,57 +43,61 @@
 * Every push to `main` also builds a signed release and fails unless the certificate SHA1 matches the pinned fingerprint.
 * Version tags publish the signed APK to GitHub Releases. The workflow token is read only everywhere except the release job, and the keystore only ever exists in the runner's temp directory.
 
-**A small design system.** One accent, one easing curve, monospaced numerals so live values never jitter, and a single chamfered corner as the signature. See [docs/DESIGN.md](docs/DESIGN.md).
+**A small design system.** Navy panels, one blue accent with cyan lit edges, cut corner cards, monospaced numerals so live values never jitter, and one easing curve. See [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph UI
-        A[MainActivity<br/>Home · Games · Settings]
-        H[OverlayHud<br/>Compose in a WindowManager window]
+        A[MainActivity<br/>Game Lobby · Toolbox]
+        SB[GameSidebar<br/>Compose in a WindowManager window]
     end
     subgraph Service
         S[OverlayService<br/>foreground service]
+        D[ForegroundTracker<br/>usage events]
     end
     subgraph Core
+        L[GameLibrary]
         T[TelemetryRepository]
-        G[InstalledGamesRepository]
+        F[FocusMode]
         ST[GameDeckState]
     end
     P[(GameDeckPrefs)]
-    OS[[Android APIs<br/>PowerManager · ActivityManager<br/>DisplayManager · sysfs]]
 
     A -->|start / stop| S
-    S --> H
+    S --> D
+    D -->|game in front| S
+    S --> SB
     S -->|sampling loop| T
-    A --> G
-    T --> OS
-    H & A -->|observe StateFlow| T & ST
-    ST --> P
+    A & S --> L
+    SB --> F
+    L & ST --> P
 ```
 
 | Layer | Package | Responsibility |
 |---|---|---|
 | Theme | `ui/theme` | Color tokens, type scale, motion spec |
-| Components | `ui/components` | Panels, readouts, segmented control, glyph icons |
-| Screens | `screens` | Home, Games and Settings |
-| Overlay | `OverlayService`, `OverlayHud`, `TouchInterceptor` | Window lifecycle, drag and edge snap, HUD UI |
+| Components | `ui/components` | Lit edges, ring gauges, HUD rings, cut corner cards, glyph icons |
+| Screens | `screens` | Game Lobby, Toolbox, Add games picker |
+| Overlay | `OverlayService`, `GameSidebar` | Detection loop, sidebar window, reticle, session lifecycle |
+| Detection | `core/detect` | Usage access check, foreground tracking, play time |
+| Library | `core/games` | Detected plus added games, icon colors for the featured card |
+| Tools | `core/focus`, `core/state` | Do Not Disturb with restore, stopwatch, app state |
 | Telemetry | `core/telemetry` | Sampling plus pure math helpers covered by unit tests |
-| Games | `core/games` | Launcher query filtered to apps that declare the game category |
-| State | `core/state`, `data/prefs` | `StateFlow` app state backed by `SharedPreferences` |
-| Diagnostics | `CrashLog` | Private crash capture and display |
 
 ## Permissions
 
 | Permission | Why | When it is asked |
 |---|---|---|
-| Display over other apps | Draws the HUD and the reticle | First time you start the overlay |
-| Foreground service (special use) | Keeps the HUD alive while a game is in front | Granted at install |
-| Notifications | Shows the "overlay running" notification | First time you start the overlay. The HUD works without it. |
-| Battery optimization (optional) | Stops aggressive OEM battery savers from killing the HUD | Only if you open it in Settings |
+| Display over other apps | Draws the sidebar and reticle over games | Turning on Auto sidebar, or the first game start |
+| Usage access | Knows which app is in front, and shows play time | Turning on Auto sidebar |
+| Foreground service (special use) | Keeps detection alive while you play | Granted at install |
+| Do Not Disturb access (optional) | Lets Focus silence notifications in game | First tap on Focus |
+| Notifications | Shows the "sidebar ready" notification | First game start. Everything works without it. |
+| Battery optimization (optional) | Stops aggressive OEM battery savers from killing detection | Only if you open it in Toolbox |
 
-**Deliberately not requested:** internet access, accessibility services, `QUERY_ALL_PACKAGES`, usage stats, root.
+**Deliberately not requested:** internet access, accessibility services, `QUERY_ALL_PACKAGES`, root.
 
 ## Privacy
 
@@ -106,8 +116,8 @@ Release builds read signing details from `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `
 ## Roadmap
 
 * Real in game FPS through Shizuku and SurfaceFlinger frame stats
-* Do Not Disturb while playing
-* Open the HUD automatically when a game starts (opt in usage access)
+* Game cover art (needs network access, so it would be opt in)
+* Start detection after reboot
 * Target API 36
 
 ## Credits
