@@ -4,8 +4,8 @@
 
 * **Product:** a game space for any Android phone: a lobby for your games and a sidebar that appears in game.
 * **Character:** charged, sharp, in control.
-* **World:** a gaming phone's own game mode. Deep navy panels, an electric blue accent with cyan lit edges, cut corner cards, a lit platform under the featured game. References: REDMAGIC Game Space (side game list, central emblem, start control) and Infinix XArena (stat rings, glowing game card on a stage).
-* **Moments:** the featured game card, the Start game control, and the sidebar sliding out of the screen edge.
+* **World:** a gaming phone's own game mode. Deep navy panels, angular panel lines, an electric blue accent with cyan lit edges, and a central emblem with HUD rings.
+* **Moments:** the emblem, the Start game control, and the two sidebar panels sliding in from both edges.
 * **Signature:** lit edges. A soft glow under a crisp blue to cyan stroke marks whatever is selected or primary, and nothing else.
 
 ## Color
@@ -40,9 +40,9 @@
 One curve, `CubicBezier(0.2, 0, 0, 1)`, at 160ms or 240ms:
 
 * The sidebar slides out of the screen edge while the game dims behind it.
-* The featured card slides and scales in when you pick another game.
+* The emblem rings turn a short way when you pick another game.
 * Values roll up when they change; ring gauges and the headroom bar fill smoothly.
-* The HUD rings behind the featured game turn once a minute. It is the only looping motion.
+* Nothing loops. The lobby draws nothing while it is idle.
 
 ## Copy
 

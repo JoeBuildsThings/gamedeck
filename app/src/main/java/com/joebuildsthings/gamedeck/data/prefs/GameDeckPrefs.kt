@@ -5,24 +5,21 @@ import android.content.Context
 object GameDeckPrefs {
 
     private const val PREFS_NAME = "gamedeck_prefs"
-    private const val KEY_PROFILE = "perf_profile"
     private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
     private const val KEY_AUTO_DETECT = "auto_detect"
+    private const val KEY_AUTO_DETECT_USER_OFF = "auto_detect_user_off"
     private const val KEY_ADDED = "library_added"
     private const val KEY_HIDDEN = "library_hidden"
     private const val KEY_HANDLE_Y = "handle_y"
     private const val KEY_HANDLE_LEFT = "handle_left"
+    private const val KEY_PROFILE_PREFIX = "profile_"
+    private const val KEY_LAST_GAME = "last_game"
+    private const val KEY_LAST_SUMMARY = "last_summary"
 
     const val DEFAULT_HANDLE_Y = 240
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun loadProfileName(context: Context): String? = prefs(context).getString(KEY_PROFILE, null)
-
-    fun saveProfileName(context: Context, name: String) {
-        prefs(context).edit().putString(KEY_PROFILE, name).apply()
-    }
 
     fun wasNotificationPermissionAsked(context: Context): Boolean =
         prefs(context).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
@@ -35,6 +32,13 @@ object GameDeckPrefs {
 
     fun setAutoDetect(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_DETECT, enabled).apply()
+    }
+
+    /** True only when the user switched detection off themselves; otherwise it turns on by itself. */
+    fun isAutoDetectUserOff(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_DETECT_USER_OFF, false)
+
+    fun setAutoDetectUserOff(context: Context, off: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_DETECT_USER_OFF, off).apply()
     }
 
     /** Apps the user added by hand. */
@@ -62,5 +66,20 @@ object GameDeckPrefs {
 
     fun setHandleLeft(context: Context, left: Boolean) {
         prefs(context).edit().putBoolean(KEY_HANDLE_LEFT, left).apply()
+    }
+
+    fun gameProfile(context: Context, packageName: String): String? =
+        prefs(context).getString(KEY_PROFILE_PREFIX + packageName, null)
+
+    fun saveGameProfile(context: Context, packageName: String, encoded: String) {
+        prefs(context).edit().putString(KEY_PROFILE_PREFIX + packageName, encoded).apply()
+    }
+
+    fun lastGame(context: Context): String? = prefs(context).getString(KEY_LAST_GAME, null)
+
+    fun lastSummary(context: Context): String? = prefs(context).getString(KEY_LAST_SUMMARY, null)
+
+    fun saveLastGame(context: Context, packageName: String, summary: String?) {
+        prefs(context).edit().putString(KEY_LAST_GAME, packageName).putString(KEY_LAST_SUMMARY, summary).apply()
     }
 }

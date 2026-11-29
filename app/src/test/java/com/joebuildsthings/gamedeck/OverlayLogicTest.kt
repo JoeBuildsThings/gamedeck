@@ -1,25 +1,14 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.core.state.PerfProfile
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
 import com.joebuildsthings.gamedeck.ui.components.headroomColor
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.Warn
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OverlayLogicTest {
-
-    @Test
-    fun profiles_pollFasterAsTheyGetMoreAggressive() {
-        assertTrue(PerfProfile.ECO.pollMs > PerfProfile.BALANCED.pollMs)
-        assertTrue(PerfProfile.BALANCED.pollMs > PerfProfile.FAST.pollMs)
-        // Faster than ~1.3 Hz costs battery with no visible gain, and thermal headroom
-        // returns NaN when polled more than once a second anyway.
-        assertTrue(PerfProfile.entries.all { it.pollMs >= 750L })
-    }
 
     @Test
     fun passThroughAlpha_neverExceedsTheSystemTouchLimit() {

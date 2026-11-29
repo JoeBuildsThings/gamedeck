@@ -1,13 +1,7 @@
 package com.joebuildsthings.gamedeck.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,18 +31,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -57,6 +51,8 @@ import com.joebuildsthings.gamedeck.ui.theme.BlueFill
 import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon600
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
+import com.joebuildsthings.gamedeck.ui.theme.Carbon800
+import com.joebuildsthings.gamedeck.ui.theme.Carbon900
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
@@ -65,9 +61,15 @@ import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
 
+private fun outlinePath(outline: Outline): Path = when (outline) {
+    is Outline.Generic -> outline.path
+    is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+    is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+}
+
 /**
- * Lit edge: a blurred stroke under a crisp blue to cyan stroke, following [shape].
- * Drawn outside the bounds, so the parent must not clip.
+ * Lit edge: two wide translucent strokes for the halo and a crisp blue to cyan stroke on top.
+ * Plain strokes are cheap to draw every frame, unlike a blur mask filter.
  */
 fun Modifier.glowBorder(
     color: Color = Signature,
@@ -76,31 +78,17 @@ fun Modifier.glowBorder(
     stroke: Dp = 1.5.dp,
     intensity: Float = 1f
 ): Modifier = this.drawWithCache {
-    val outline = shape.createOutline(size, layoutDirection, this)
-    // Compose 1.7 has no Path.addOutline, so convert each outline kind by hand.
-    val path = when (outline) {
-        is Outline.Generic -> outline.path
-        is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
-        is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
-    }
+    val path = outlinePath(shape.createOutline(size, layoutDirection, this))
     val strokePx = stroke.toPx()
-    // Resolve outside apply: inside it, `color` would mean the framework Paint's own property.
-    val glowArgb = color.copy(alpha = 0.75f * intensity).toArgb()
-    val glowRadius = glow.toPx().coerceAtLeast(1f)
-    val glowPaint = Paint().asFrameworkPaint().apply {
-        isAntiAlias = true
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = strokePx * 3f
-        setColor(glowArgb)
-        maskFilter = BlurMaskFilter(glowRadius, BlurMaskFilter.Blur.NORMAL)
-    }
+    val glowPx = glow.toPx()
     val edge = Brush.linearGradient(listOf(color, Cyan, color), Offset.Zero, Offset(size.width, size.height))
     onDrawWithContent {
         if (intensity > 0f) {
-            drawIntoCanvas { it.nativeCanvas.drawPath(path.asAndroidPath(), glowPaint) }
+            drawPath(path, color.copy(alpha = 0.08f * intensity), style = Stroke(glowPx))
+            drawPath(path, color.copy(alpha = 0.16f * intensity), style = Stroke(glowPx * 0.45f))
         }
         drawContent()
-        drawPath(path, edge, alpha = 0.35f + 0.65f * intensity, style = Stroke(strokePx))
+        drawPath(path, edge, alpha = 0.3f + 0.7f * intensity, style = Stroke(strokePx))
     }
 }
 
@@ -123,7 +111,39 @@ class CutCornerShape(private val cut: Dp = 16.dp) : Shape {
 @Composable
 fun rememberCutCorner(cut: Dp = 16.dp): Shape = remember(cut) { CutCornerShape(cut) }
 
-/** Ring gauge for the stat row: value inside, label beneath. */
+/**
+ * Angular panel lines over a deep navy field with a blue core light, in the style of
+ * gaming phone game modes. Paths are built once per size and drawn without animation.
+ */
+fun Modifier.mechaBackdrop(): Modifier = this.drawWithCache {
+    val w = size.width
+    val h = size.height
+    val c = Offset(w / 2f, h / 2f)
+    val plates = Path().apply {
+        // Left and right bracket plates around the centre.
+        moveTo(w * 0.30f, 0f); lineTo(w * 0.36f, h * 0.14f); lineTo(w * 0.36f, h * 0.86f); lineTo(w * 0.30f, h)
+        moveTo(w * 0.70f, 0f); lineTo(w * 0.64f, h * 0.14f); lineTo(w * 0.64f, h * 0.86f); lineTo(w * 0.70f, h)
+        // Diagonal struts from the corners toward the core.
+        moveTo(0f, h * 0.22f); lineTo(w * 0.18f, h * 0.22f); lineTo(w * 0.30f, h * 0.40f)
+        moveTo(0f, h * 0.78f); lineTo(w * 0.18f, h * 0.78f); lineTo(w * 0.30f, h * 0.60f)
+        moveTo(w, h * 0.22f); lineTo(w * 0.82f, h * 0.22f); lineTo(w * 0.70f, h * 0.40f)
+        moveTo(w, h * 0.78f); lineTo(w * 0.82f, h * 0.78f); lineTo(w * 0.70f, h * 0.60f)
+        // Horizon line through the core.
+        moveTo(w * 0.36f, h * 0.5f); lineTo(w * 0.40f, h * 0.5f)
+        moveTo(w * 0.60f, h * 0.5f); lineTo(w * 0.64f, h * 0.5f)
+    }
+    val core = Brush.radialGradient(listOf(Signature.copy(alpha = 0.20f), Color.Transparent), c, h * 0.75f)
+    val edge = Brush.verticalGradient(listOf(Carbon900, Color.Transparent, Carbon900))
+    onDrawBehind {
+        drawRect(Carbon900)
+        drawRect(core)
+        drawPath(plates, Carbon600, style = Stroke(1.5.dp.toPx(), join = StrokeJoin.Miter))
+        drawPath(plates, Signature.copy(alpha = 0.10f), style = Stroke(5.dp.toPx(), join = StrokeJoin.Miter))
+        drawRect(edge, alpha = 0.6f)
+    }
+}
+
+/** Ring gauge: value inside, label beneath. */
 @Composable
 fun RingGauge(
     fraction: Float,
@@ -141,11 +161,7 @@ fun RingGauge(
                 val inset = w / 2f
                 val arcSize = Size(size.width - w, size.height - w)
                 drawArc(Carbon600, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(w))
-                drawArc(
-                    Brush.sweepGradient(listOf(color, Cyan, color)),
-                    -90f, 360f * animated, false, Offset(inset, inset), arcSize,
-                    style = Stroke(w, cap = StrokeCap.Round)
-                )
+                drawArc(color, -90f, 360f * animated, false, Offset(inset, inset), arcSize, style = Stroke(w, cap = StrokeCap.Round))
             }
             Text(value, style = NumStyle.Small.copy(fontSize = NumStyle.Small.fontSize * 0.82f), color = TextHigh, maxLines = 1)
         }
@@ -153,74 +169,99 @@ fun RingGauge(
     }
 }
 
+/** GameDeck's own mark: the controller silhouette from the app icon, inside a hexagon. */
+private const val MARK_PATH = "M40,36 H68 C76.5,36 81.5,42 82.5,50 L84.5,62 C85.3,68 80.5,72 75.5,70.5 L69,63 H39 L32.5,70.5 C27.5,72 22.7,68 23.5,62 L25.5,50 C26.5,42 31.5,36 40,36 Z"
+
 /**
- * Decorative HUD rings behind the featured game. The only looping motion in the app:
- * one slow revolution a minute, so it reads as alive without pulling focus.
+ * Central emblem with HUD rings. Static between game switches; [turn] animates the rings
+ * a short way when the selected game changes, so nothing redraws while the lobby is idle.
  */
 @Composable
-fun HudRings(modifier: Modifier = Modifier, color: Color = Signature) {
-    val transition = rememberInfiniteTransition(label = "hud")
-    val turn by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(60_000, easing = LinearEasing)),
-        label = "turn"
-    )
+fun Emblem(turn: Float, modifier: Modifier = Modifier) {
+    val rotation by animateFloatAsState(turn, Motion.medium(), label = "emblemTurn")
+    val mark = remember { PathParser().parsePathString(MARK_PATH).toPath() }
     Canvas(modifier) {
         val r = size.minDimension / 2f
-        drawCircle(
-            Brush.radialGradient(listOf(color.copy(alpha = 0.22f), Color.Transparent), center, r),
-            radius = r
-        )
-        drawCircle(Carbon600, radius = r * 0.98f, style = Stroke(1.dp.toPx()))
-        rotate(turn) {
-            for (i in 0 until 60) {
-                val a = Math.toRadians(i * 6.0)
-                val len = if (i % 5 == 0) 0.06f else 0.03f
+        val c = center
+        drawCircle(Brush.radialGradient(listOf(Signature.copy(alpha = 0.25f), Color.Transparent), c, r), radius = r)
+        drawCircle(Carbon600, radius = r * 0.97f, style = Stroke(1.dp.toPx()))
+        rotate(rotation, c) {
+            for (i in 0 until 72) {
+                val a = Math.toRadians(i * 5.0)
+                val major = i % 6 == 0
+                val len = if (major) 0.07f else 0.035f
                 val cos = kotlin.math.cos(a).toFloat()
                 val sin = kotlin.math.sin(a).toFloat()
                 drawLine(
-                    color.copy(alpha = if (i % 5 == 0) 0.5f else 0.25f),
-                    Offset(center.x + cos * r * 0.9f, center.y + sin * r * 0.9f),
-                    Offset(center.x + cos * r * (0.9f - len), center.y + sin * r * (0.9f - len)),
-                    1.dp.toPx()
+                    if (major) Signature.copy(alpha = 0.7f) else Carbon600,
+                    Offset(c.x + cos * r * 0.9f, c.y + sin * r * 0.9f),
+                    Offset(c.x + cos * r * (0.9f - len), c.y + sin * r * (0.9f - len)),
+                    if (major) 2.dp.toPx() else 1.dp.toPx()
                 )
             }
-            val arc = Size(r * 1.56f, r * 1.56f)
-            val tl = Offset(center.x - r * 0.78f, center.y - r * 0.78f)
-            drawArc(color.copy(alpha = 0.7f), 200f, 70f, false, tl, arc, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(Cyan.copy(alpha = 0.55f), 20f, 40f, false, tl, arc, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+            val arc = Size(r * 1.5f, r * 1.5f)
+            val tl = Offset(c.x - r * 0.75f, c.y - r * 0.75f)
+            drawArc(Signature, 200f, 80f, false, tl, arc, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+            drawArc(Cyan.copy(alpha = 0.7f), 20f, 50f, false, tl, arc, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
         }
-        rotate(-turn * 1.5f) {
+        rotate(-rotation * 0.6f, c) {
             drawCircle(
-                color.copy(alpha = 0.35f),
-                radius = r * 0.66f,
-                style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 8.dp.toPx())))
+                Signature.copy(alpha = 0.4f),
+                radius = r * 0.62f,
+                style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 7.dp.toPx())))
             )
         }
+        // Hexagon core.
+        val hr = r * 0.46f
+        val hex = Path().apply {
+            for (i in 0..5) {
+                val a = Math.toRadians(60.0 * i - 90.0)
+                val x = c.x + kotlin.math.cos(a).toFloat() * hr
+                val y = c.y + kotlin.math.sin(a).toFloat() * hr
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+        drawPath(hex, Brush.radialGradient(listOf(BlueTint, Carbon900), c, hr))
+        drawPath(hex, Signature.copy(alpha = 0.18f), style = Stroke(10.dp.toPx()))
+        drawPath(hex, Brush.linearGradient(listOf(Signature, Cyan, Signature)), style = Stroke(2.dp.toPx()))
+        // Controller mark, scaled from its 108 unit icon grid.
+        val markScale = hr * 1.1f / 62f
+        translate(c.x - 54f * markScale, c.y - 54f * markScale) {
+            scale(markScale, markScale, pivot = Offset.Zero) {
+                drawPath(mark, Brush.verticalGradient(listOf(Cyan, Signature), 36f, 72f))
+            }
+        }
     }
 }
 
-/** Lit platform under the featured card. */
+/** Simple line chart for FPS and temperature history. */
 @Composable
-fun Pedestal(modifier: Modifier = Modifier, color: Color = Signature) {
+fun LineChart(values: List<Float>, modifier: Modifier = Modifier, color: Color = Cyan, minValue: Float? = null, maxValue: Float? = null) {
     Canvas(modifier) {
-        val c = Offset(size.width / 2f, size.height / 2f)
-        drawOval(
-            Brush.radialGradient(listOf(Cyan.copy(alpha = 0.45f), color.copy(alpha = 0.18f), Color.Transparent), c, size.width / 2f),
-            topLeft = Offset.Zero,
-            size = size
-        )
-        drawOval(
-            color.copy(alpha = 0.8f),
-            topLeft = Offset(size.width * 0.12f, size.height * 0.3f),
-            size = Size(size.width * 0.76f, size.height * 0.4f),
-            style = Stroke(1.5.dp.toPx())
-        )
+        drawLine(Carbon600, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+        if (values.size < 2) return@Canvas
+        val lo = minValue ?: values.min()
+        val hi = (maxValue ?: values.max()).let { if (it - lo < 1f) lo + 1f else it }
+        val step = size.width / (values.size - 1)
+        val line = Path()
+        values.forEachIndexed { i, v ->
+            val x = i * step
+            val y = size.height - ((v - lo) / (hi - lo)).coerceIn(0f, 1f) * size.height
+            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+        }
+        val fill = Path().apply {
+            addPath(line)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+        }
+        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.25f), Color.Transparent)))
+        drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
-/** Primary action with chevrons, after the gaming phone "Start game" control. */
+/** Primary action with chevrons, the gaming phone "start" control. */
 @Composable
 fun ChevronButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val shape = rememberCutCorner(12.dp)
@@ -246,14 +287,14 @@ fun ChevronButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     }
 }
 
-/** Square icon button that sits next to the primary action. */
+/** Square icon button that sits next to the primary action or in a toolbar. */
 @Composable
-fun SquareGlyphButton(glyph: Glyph, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 50.dp) {
+fun SquareGlyphButton(glyph: Glyph, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 50.dp, lit: Float = 0.4f) {
     val shape = rememberCutCorner(10.dp)
     Box(
         modifier
             .size(size)
-            .glowBorder(Signature, shape, intensity = 0.4f)
+            .glowBorder(Signature, shape, intensity = lit)
             .clip(shape)
             .background(BlueTint)
             .clickable(onClick = onClick),
@@ -263,23 +304,26 @@ fun SquareGlyphButton(glyph: Glyph, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** Bottom tabs with slanted ends; the selected tab is lit. */
+/** Bottom tabs with slanted outer ends; the selected tab is lit. */
 @Composable
-fun AngledTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun AngledTabs(labels: List<String>, glyphs: List<Glyph>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
             val shape = remember(index) { SlantShape(slantLeft = index == 0) }
-            Box(
+            Row(
                 Modifier
-                    .width(176.dp)
-                    .height(40.dp)
+                    .width(184.dp)
+                    .height(42.dp)
                     .glowBorder(Signature, shape, glow = 8.dp, intensity = if (on) 1f else 0f)
                     .clip(shape)
-                    .background(if (on) Brush.verticalGradient(listOf(Signature.copy(alpha = 0.55f), BlueTint)) else Brush.verticalGradient(listOf(Carbon700, Carbon700)))
+                    .background(if (on) Brush.verticalGradient(listOf(Signature.copy(alpha = 0.5f), BlueTint)) else Brush.verticalGradient(listOf(Carbon800, Carbon800)))
                     .clickable { onSelect(index) },
-                contentAlignment = Alignment.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                GlyphIcon(glyphs[index], if (on) TextHigh else TextMid, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
                 Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) TextHigh else TextMid)
             }
         }
@@ -310,9 +354,17 @@ fun AppIcon(bitmap: Bitmap?, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** Square tool toggle for the in game sidebar. */
+/** Square tool toggle for the in game sidebar and game settings. */
 @Composable
-fun ToolTile(glyph: Glyph, label: String, active: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Cyan) {
+fun ToolTile(
+    glyph: Glyph,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Cyan,
+    locked: Boolean = false
+) {
     val shape = rememberCutCorner(8.dp)
     Column(
         modifier
@@ -324,7 +376,13 @@ fun ToolTile(glyph: Glyph, label: String, active: Boolean, onClick: () -> Unit, 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        GlyphIcon(glyph, if (active) tint else TextHigh)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) TextHigh else TextMid, textAlign = TextAlign.Center, maxLines = 1)
+        GlyphIcon(glyph, if (active) tint else if (locked) TextLow else TextHigh)
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) TextHigh else if (locked) TextLow else TextMid,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
     }
 }

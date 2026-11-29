@@ -8,7 +8,6 @@ import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.core.graphics.drawable.toBitmap
-import androidx.palette.graphics.Palette
 import com.joebuildsthings.gamedeck.core.state.GameSession
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import kotlinx.coroutines.Dispatchers
@@ -16,24 +15,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class AppEntry(
     val label: String,
     val packageName: String,
     val icon: Bitmap?,
-    /** Vibrant color pulled from the icon, used to tint the game card. ARGB. */
-    val accent: Int?,
     val isGame: Boolean
 )
 
 /**
  * The lobby's games: apps that declare the game category, plus apps the user added,
  * minus games the user removed. Visibility comes from the launcher <queries> entry,
- * so QUERY_ALL_PACKAGES is not needed.
+ * so QUERY_ALL_PACKAGES is not needed. Icons are cached per package version, so returning
+ * to the app does not decode every icon again.
  */
 object GameLibrary {
 
-    private const val ICON_PX = 192
+    private const val ICON_PX = 144
 
     private val _games = MutableStateFlow<List<AppEntry>>(emptyList())
     val games: StateFlow<List<AppEntry>> = _games.asStateFlow()
@@ -41,16 +40,19 @@ object GameLibrary {
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private class Cached(val version: Long, val entry: AppEntry)
+    private val cache = ConcurrentHashMap<String, Cached>()
+
     /** Pure merge rule, unit tested. */
     fun merge(detected: Set<String>, added: Set<String>, hidden: Set<String>): Set<String> =
         (detected - hidden) + added
 
     suspend fun refresh(context: Context) {
         val list = withContext(Dispatchers.IO) {
-            val members = libraryPackages(context)
-            launchable(context)
-                .filter { it.activityInfo.packageName in members }
-                .map { toEntry(context, it) }
+            val all = launchable(context)
+            val members = membersOf(context, all)
+            all.filter { it.activityInfo.packageName in members }
+                .map { entryFor(context, it) }
                 .sortedBy { it.label.lowercase() }
         }
         _games.value = list
@@ -59,19 +61,15 @@ object GameLibrary {
 
     /** Library membership without icons; cheap enough for the detection service. */
     suspend fun libraryPackages(context: Context): Set<String> = withContext(Dispatchers.IO) {
-        val detected = launchable(context)
-            .filter { it.activityInfo.applicationInfo.category == ApplicationInfo.CATEGORY_GAME }
-            .map { it.activityInfo.packageName }
-            .toSet()
-        merge(detected, GameDeckPrefs.addedPackages(context), GameDeckPrefs.hiddenPackages(context))
+        membersOf(context, launchable(context))
     }
 
     /** Every launchable app not already in the lobby, games first, for the add picker. */
     suspend fun addable(context: Context): List<AppEntry> = withContext(Dispatchers.IO) {
-        val members = libraryPackages(context)
-        launchable(context)
-            .filter { it.activityInfo.packageName !in members }
-            .map { toEntry(context, it, withAccent = false) }
+        val all = launchable(context)
+        val members = membersOf(context, all)
+        all.filter { it.activityInfo.packageName !in members }
+            .map { entryFor(context, it) }
             .sortedWith(compareByDescending<AppEntry> { it.isGame }.thenBy { it.label.lowercase() })
     }
 
@@ -96,10 +94,19 @@ object GameLibrary {
             GameSession(
                 packageName = packageName,
                 label = info?.let { pm.getApplicationLabel(it).toString() } ?: packageName,
-                icon = info?.let { runCatching { pm.getApplicationIcon(it).toBitmap(96, 96) }.getOrNull() },
+                icon = cache[packageName]?.entry?.icon
+                    ?: info?.let { runCatching { pm.getApplicationIcon(it).toBitmap(96, 96) }.getOrNull() },
                 startedAtMs = nowMs
             )
         }
+
+    private fun membersOf(context: Context, all: List<ResolveInfo>): Set<String> {
+        val detected = all
+            .filter { it.activityInfo.applicationInfo.category == ApplicationInfo.CATEGORY_GAME }
+            .map { it.activityInfo.packageName }
+            .toSet()
+        return merge(detected, GameDeckPrefs.addedPackages(context), GameDeckPrefs.hiddenPackages(context))
+    }
 
     private fun launchable(context: Context): List<ResolveInfo> {
         val pm = context.packageManager
@@ -115,21 +122,18 @@ object GameLibrary {
             .distinctBy { it.activityInfo.packageName }
     }
 
-    private fun toEntry(context: Context, info: ResolveInfo, withAccent: Boolean = true): AppEntry {
+    private fun entryFor(context: Context, info: ResolveInfo): AppEntry {
         val pm = context.packageManager
         val app = info.activityInfo.applicationInfo
-        val icon = runCatching { pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX) }.getOrNull()
-        val accent = if (withAccent && icon != null) {
-            runCatching { Palette.from(icon).generate().let { it.vibrantSwatch ?: it.dominantSwatch }?.rgb }.getOrNull()
-        } else {
-            null
-        }
-        return AppEntry(
+        val version = runCatching { pm.getPackageInfo(app.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        cache[app.packageName]?.let { if (it.version == version) return it.entry }
+        val entry = AppEntry(
             label = pm.getApplicationLabel(app).toString().trim().ifEmpty { app.packageName },
             packageName = app.packageName,
-            icon = icon,
-            accent = accent,
+            icon = runCatching { pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX) }.getOrNull(),
             isGame = app.category == ApplicationInfo.CATEGORY_GAME
         )
+        cache[app.packageName] = Cached(version, entry)
+        return entry
     }
 }

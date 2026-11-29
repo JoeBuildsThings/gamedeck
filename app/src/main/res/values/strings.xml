@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">GameDeck</string>
     <string name="overlay_channel">GameDeck Overlay</string>
+    <string name="widget_description">Your last game, one tap away</string>
+    <string name="widget_empty">Play a game to see it here</string>
+    <string name="widget_ready">Ready to play</string>
+    <string name="widget_play">Play</string>
 </resources>

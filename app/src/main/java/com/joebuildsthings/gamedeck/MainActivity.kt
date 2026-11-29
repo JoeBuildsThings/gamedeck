@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -45,14 +44,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -67,54 +62,69 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
+import com.joebuildsthings.gamedeck.core.games.AppEntry
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
+import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
+import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
+import com.joebuildsthings.gamedeck.core.sessions.SessionStore
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.screens.AddGamesDialog
+import com.joebuildsthings.gamedeck.screens.GameSettingsDialog
 import com.joebuildsthings.gamedeck.screens.LobbyActions
 import com.joebuildsthings.gamedeck.screens.LobbyScreen
+import com.joebuildsthings.gamedeck.screens.SessionsDialog
 import com.joebuildsthings.gamedeck.screens.ToolboxActions
 import com.joebuildsthings.gamedeck.screens.ToolboxScreen
 import com.joebuildsthings.gamedeck.screens.ToolboxState
+import com.joebuildsthings.gamedeck.shell.Shell
+import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.components.AngledTabs
 import com.joebuildsthings.gamedeck.ui.components.Glyph
-import com.joebuildsthings.gamedeck.ui.components.GlyphIcon
-import com.joebuildsthings.gamedeck.ui.components.RingGauge
-import com.joebuildsthings.gamedeck.ui.components.glowBorder
-import com.joebuildsthings.gamedeck.ui.components.headroomColor
+import com.joebuildsthings.gamedeck.ui.components.SquareGlyphButton
+import com.joebuildsthings.gamedeck.ui.components.mechaBackdrop
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Barlow
 import com.joebuildsthings.gamedeck.ui.theme.BlueText
 import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
-import com.joebuildsthings.gamedeck.ui.theme.Carbon900
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
 import com.joebuildsthings.gamedeck.ui.theme.Ok
-import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
 import com.joebuildsthings.gamedeck.ui.theme.Warn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val SOURCE_URL = "https://github.com/JoeBuildsThings/gamedeck"
+private const val SHIZUKU_URL = "https://shizuku.rikka.app/download/"
 
 class MainActivity : ComponentActivity() {
 
-    private var pendingGame: String? = null
+    companion object {
+        const val ACTION_PLAY = "com.joebuildsthings.gamedeck.PLAY"
+        const val ACTION_SETUP_SHIZUKU = "com.joebuildsthings.gamedeck.SETUP_SHIZUKU"
+        const val EXTRA_PACKAGE = "package"
+    }
 
-    // Asked once, the first time a game starts. The sidebar works either way: without it
+    private var pendingGame: String? = null
+    /** Tab the activity was asked to open from outside (widget, sidebar). */
+    val requestedTab = MutableStateFlow<Int?>(null)
+
+    // Asked once, the first time a game starts. Everything works either way: without it
     // Android still runs the service, it just hides the notification.
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { continueLaunch() }
@@ -130,34 +140,47 @@ class MainActivity : ComponentActivity() {
         setContent {
             GameDeckTheme {
                 CrashDialog()
-                GameDeckApp(
-                    host = this,
-                    onStartGame = ::startGame
-                )
+                GameDeckApp(host = this)
             }
+        }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_PLAY -> intent.getStringExtra(EXTRA_PACKAGE)?.let { startGame(it) }
+            ACTION_SETUP_SHIZUKU -> requestedTab.value = 1
         }
     }
 
     override fun onResume() {
         super.onResume()
-        // Keep the detector alive whenever the user comes back, from the foreground.
-        if (GameDeckPrefs.isAutoDetect(this) && Settings.canDrawOverlays(this) && UsageAccess.isGranted(this)) {
-            commandService(OverlayService.ACTION_START_AUTO, null)
+        Shell.refreshState()
+        // Detection switches itself on once both accesses are granted, unless the user turned it off.
+        val ready = Settings.canDrawOverlays(this) && UsageAccess.isGranted(this)
+        if (ready && !GameDeckPrefs.isAutoDetectUserOff(this) && !GameDeckState.autoDetect.value) {
+            GameDeckState.setAutoDetect(this, true)
         }
+        if (ready && GameDeckState.autoDetect.value) commandService(OverlayService.ACTION_START_AUTO, null)
     }
 
     fun commandService(action: String, pkg: String?) {
         val intent = Intent(this, OverlayService::class.java).setAction(action)
         if (pkg != null) intent.putExtra(OverlayService.EXTRA_PACKAGE, pkg)
         runCatching { ContextCompat.startForegroundService(this, intent) }
-            .onFailure { err -> CrashLog.record(this, "MainActivity.startService", err) }
+            .onFailure { err -> CrashLog.record(this, "MainActivity.commandService", err) }
     }
 
     fun openSettings(intent: Intent) {
         runCatching { startActivity(intent) }.onFailure { err -> CrashLog.record(this, "MainActivity.openSettings", err) }
     }
 
-    private fun startGame(pkg: String) {
+    fun startGame(pkg: String) {
         pendingGame = pkg
         val needsAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             Settings.canDrawOverlays(this) &&
@@ -175,21 +198,23 @@ class MainActivity : ComponentActivity() {
         val pkg = pendingGame ?: return
         pendingGame = null
         if (Settings.canDrawOverlays(this)) {
-            val auto = GameDeckPrefs.isAutoDetect(this) && UsageAccess.isGranted(this)
-            // With auto detection the service picks the game up itself; otherwise show it directly.
+            val auto = GameDeckState.autoDetect.value && UsageAccess.isGranted(this)
+            // With detection on, the service picks the game up itself; otherwise show it directly.
             commandService(if (auto) OverlayService.ACTION_START_AUTO else OverlayService.ACTION_SHOW, if (auto) null else pkg)
         }
         runCatching { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }
             .onFailure { err -> CrashLog.record(this, "MainActivity.launchGame", err) }
     }
 
-    /** Turns auto detection on only once both special accesses are granted, asking for each in turn. */
+    /** Walks the user through the two accesses detection needs, then switches it on. */
     fun toggleAutoSidebar() {
         if (GameDeckState.autoDetect.value) {
             GameDeckState.setAutoDetect(this, false)
+            GameDeckPrefs.setAutoDetectUserOff(this, true)
             commandService(OverlayService.ACTION_STOP, null)
             return
         }
+        GameDeckPrefs.setAutoDetectUserOff(this, false)
         when {
             !Settings.canDrawOverlays(this) -> openSettings(overlayIntent())
             !UsageAccess.isGranted(this) -> openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -200,13 +225,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun setupShizuku() {
+        when (Shell.state.value) {
+            ShellState.Ready -> Unit
+            ShellState.NeedsPermission -> Shell.requestPermission()
+            ShellState.NotRunning -> packageManager.getLaunchIntentForPackage(Shell.SHIZUKU_PACKAGE)?.let { openSettings(it) }
+            ShellState.NotInstalled -> openSettings(Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_URL)))
+        }
+    }
+
     fun overlayIntent() = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+    fun writeSettingsIntent() = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+    fun appDetailsIntent(pkg: String = packageName) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
 }
 
-private enum class Tab(val label: String) { Lobby("Game Lobby"), Toolbox("Toolbox") }
+private enum class Tab(val label: String, val glyph: Glyph) { Lobby("Game Lobby", Glyph.Home), Toolbox("Toolbox", Glyph.Grid) }
 
 @Composable
-private fun GameDeckApp(host: MainActivity, onStartGame: (String) -> Unit) {
+private fun GameDeckApp(host: MainActivity) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -215,58 +251,81 @@ private fun GameDeckApp(host: MainActivity, onStartGame: (String) -> Unit) {
     val loading by GameLibrary.loading.collectAsState()
     val autoDetect by GameDeckState.autoDetect.collectAsState()
     val handleLeft by GameDeckState.handleLeft.collectAsState()
-    val profile by GameDeckState.profile.collectAsState()
+    val serviceRunning by GameDeckState.serviceRunning.collectAsState()
+    val detection by GameDeckState.detection.collectAsState()
+    val shell by Shell.state.collectAsState()
+    val requestedTab by host.requestedTab.collectAsState()
 
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
+    var showSessions by remember { mutableStateOf(false) }
+    var settingsFor by remember { mutableStateOf<AppEntry?>(null) }
     var playTime by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var lastSessions by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var resumeTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(requestedTab) {
+        requestedTab?.let {
+            tab = it
+            host.requestedTab.value = null
+        }
+    }
 
     DisposableLifecycle(lifecycleOwner) { resumeTick++ }
 
     LaunchedEffect(resumeTick) {
         GameLibrary.refresh(context)
         playTime = PlayTime.lastWeek(context)
+        lastSessions = SessionStore.all(context)
+            .groupBy { it.packageName }
+            .mapValues { SessionFormat.summary(it.value.first()) }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            try {
-                TelemetryRepository.sample(context)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (ignored: Throwable) {
-                // keep last snapshot
+    // Live stats only while the lobby is on screen; nothing runs when the app is in the background.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                try {
+                    TelemetryRepository.sample(context)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (ignored: Throwable) {
+                    // keep last snapshot
+                }
+                delay(3000L)
             }
-            delay(2000L)
         }
     }
 
-    // Recomputed whenever the user returns from a settings screen.
-    val toolbox = remember(resumeTick, autoDetect, handleLeft, profile) {
+    val toolbox = remember(resumeTick, autoDetect, handleLeft, serviceRunning, detection, shell) {
         ToolboxState(
             autoSidebar = autoDetect,
+            serviceRunning = serviceRunning,
+            detection = detection,
             overlayAllowed = Settings.canDrawOverlays(context),
             usageAllowed = UsageAccess.isGranted(context),
             focusAllowed = FocusMode.hasAccess(context),
+            writeSettingsAllowed = BrightnessLock.canWrite(context),
+            shell = shell,
             notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled(),
             batteryExempt = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName),
             handleLeft = handleLeft,
-            profile = profile,
             version = BuildConfig.VERSION_NAME
         )
     }
-    val sidebarReady = autoDetect && toolbox.overlayAllowed && toolbox.usageAllowed
+    val detectionReady = autoDetect && toolbox.overlayAllowed && toolbox.usageAllowed
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(Carbon900)
-            .drawBehind {
-                drawRect(Brush.radialGradient(listOf(Signature.copy(alpha = 0.16f), Color.Transparent), center, size.maxDimension * 0.55f))
-            }
+            .mechaBackdrop()
             .windowInsetsPadding(WindowInsets.displayCutout)
     ) {
-        TopBar(sidebarReady = sidebarReady, onAdd = { showAdd = true }, onSettings = { tab = Tab.Toolbox.ordinal })
+        TopBar(
+            detectionReady = detectionReady,
+            onSetupDetection = host::toggleAutoSidebar,
+            onAdd = { showAdd = true },
+            onToolbox = { tab = Tab.Toolbox.ordinal }
+        )
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (Tab.entries[tab]) {
@@ -274,16 +333,13 @@ private fun GameDeckApp(host: MainActivity, onStartGame: (String) -> Unit) {
                     games = games,
                     loading = loading,
                     playTime = playTime,
-                    sidebarReady = sidebarReady,
+                    lastSessions = lastSessions,
                     actions = LobbyActions(
                         onStart = { pkg ->
-                            if (!toolbox.overlayAllowed) host.openSettings(host.overlayIntent()) else onStartGame(pkg)
+                            if (!toolbox.overlayAllowed) host.openSettings(host.overlayIntent()) else host.startGame(pkg)
                         },
                         onAdd = { showAdd = true },
-                        onRemove = { pkg -> scope.launch { GameLibrary.remove(context, pkg) } },
-                        onAppInfo = { pkg ->
-                            host.openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
-                        }
+                        onGameSettings = { settingsFor = it }
                     )
                 )
                 Tab.Toolbox -> ToolboxScreen(
@@ -293,20 +349,32 @@ private fun GameDeckApp(host: MainActivity, onStartGame: (String) -> Unit) {
                         onOverlay = { host.openSettings(host.overlayIntent()) },
                         onUsage = { host.openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                         onFocus = { host.openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
+                        onWriteSettings = { host.openSettings(host.writeSettingsIntent()) },
+                        onShell = host::setupShizuku,
                         onNotifications = {
                             host.openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                         },
                         onBattery = { host.openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+                        onBackground = { host.openSettings(host.appDetailsIntent()) },
                         onHandleSide = { GameDeckState.setHandleLeft(context, it) },
-                        onProfile = { GameDeckState.setProfile(context, it) },
                         onSource = { host.openSettings(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }
                     )
                 )
             }
         }
 
-        Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
-            AngledTabs(Tab.entries.map { it.label }, tab, onSelect = { tab = it })
+        Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp)) {
+            AngledTabs(
+                labels = Tab.entries.map { it.label },
+                glyphs = Tab.entries.map { it.glyph },
+                selected = tab,
+                onSelect = { tab = it },
+                modifier = Modifier.align(Alignment.Center)
+            )
+            Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SquareGlyphButton(Glyph.History, onClick = { showSessions = true }, size = 42.dp)
+                SquareGlyphButton(Glyph.Bolt, onClick = host::setupShizuku, size = 42.dp, lit = if (shell == ShellState.Ready) 1f else 0.2f)
+            }
         }
     }
 
@@ -317,6 +385,24 @@ private fun GameDeckApp(host: MainActivity, onStartGame: (String) -> Unit) {
                 showAdd = false
                 scope.launch { GameLibrary.add(context, picked) }
             }
+        )
+    }
+    if (showSessions) SessionsDialog(onDismiss = { showSessions = false })
+    settingsFor?.let { game ->
+        GameSettingsDialog(
+            game = game,
+            shellReady = shell == ShellState.Ready,
+            canWriteSettings = toolbox.writeSettingsAllowed,
+            focusAllowed = toolbox.focusAllowed,
+            onNeedShizuku = host::setupShizuku,
+            onNeedWriteSettings = { host.openSettings(host.writeSettingsIntent()) },
+            onNeedFocusAccess = { host.openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
+            onAppInfo = { host.openSettings(host.appDetailsIntent(game.packageName)) },
+            onRemove = {
+                settingsFor = null
+                scope.launch { GameLibrary.remove(context, game.packageName) }
+            },
+            onDismiss = { settingsFor = null }
         )
     }
 }
@@ -331,67 +417,56 @@ private fun DisposableLifecycle(owner: androidx.lifecycle.LifecycleOwner, onResu
 }
 
 @Composable
-private fun TopBar(sidebarReady: Boolean, onAdd: () -> Unit, onSettings: () -> Unit) {
+private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd: () -> Unit, onToolbox: () -> Unit) {
     val stats by TelemetryRepository.snapshot.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
-            delay(15_000L)
+            delay(30_000L)
         }
     }
     val clock = remember(now / 60_000) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)) }
 
     Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("GAMEDECK", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, letterSpacing = 5.sp, color = TextHigh)
-        Spacer(Modifier.width(16.dp))
+        Text("GAMEDECK", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = 6.sp, color = TextHigh)
+        Spacer(Modifier.width(18.dp))
         Text(clock, style = NumStyle.Small, color = TextMid)
         Spacer(Modifier.width(10.dp))
         Text("${stats.batteryPercent}%", style = NumStyle.Small, color = if (stats.batteryPercent <= 15) Danger else Ok)
+        Spacer(Modifier.width(10.dp))
+        Text("${stats.formattedTempC}°C", style = NumStyle.Small, color = TextMid)
 
         Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            RingGauge((stats.cpuClockPercent ?: 0) / 100f, stats.cpuGhz ?: "N/A", "CPU", diameter = 36.dp)
-            RingGauge(stats.ramLoadPercent / 100f, "${stats.ramLoadPercent}", "RAM %", diameter = 36.dp)
-            RingGauge(stats.heatFraction, stats.formattedTempC.substringBefore('.'), "Temp", color = headroomColor(stats.heatFraction), diameter = 36.dp)
-            RingGauge(stats.displayHz / 144f, "${stats.displayHz}", "Hz", diameter = 36.dp)
+        if (!detectionReady) {
+            Text(
+                "Turn on game detection",
+                style = MaterialTheme.typography.labelMedium,
+                color = Warn,
+                modifier = Modifier
+                    .clip(rememberCutCorner(6.dp))
+                    .background(Carbon800)
+                    .clickable(onClick = onSetupDetection)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        } else {
+            Text(
+                "Game detection on",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextHigh,
+                modifier = Modifier
+                    .clip(rememberCutCorner(6.dp))
+                    .background(BlueTint)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
-        Spacer(Modifier.weight(1f))
-
-        val chipShape = rememberCutCorner(6.dp)
-        Text(
-            if (sidebarReady) "Auto sidebar on" else "Auto sidebar off",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (sidebarReady) TextHigh else Warn,
-            modifier = Modifier
-                .clip(chipShape)
-                .background(if (sidebarReady) BlueTint else Carbon800)
-                .clickable(onClick = onSettings)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        )
         Spacer(Modifier.width(12.dp))
-        TopIcon(Glyph.Plus, onAdd)
+        SquareGlyphButton(Glyph.Plus, onClick = onAdd, size = 40.dp)
         Spacer(Modifier.width(8.dp))
-        TopIcon(Glyph.Gear, onSettings)
-    }
-}
-
-@Composable
-private fun TopIcon(glyph: Glyph, onClick: () -> Unit) {
-    val shape = rememberCutCorner(8.dp)
-    Box(
-        Modifier
-            .size(40.dp)
-            .glowBorder(Signature, shape, glow = 6.dp, intensity = 0.35f)
-            .clip(shape)
-            .background(Carbon800)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        GlyphIcon(glyph, TextHigh)
+        SquareGlyphButton(Glyph.Gear, onClick = onToolbox, size = 40.dp)
     }
 }
 
