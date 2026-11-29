@@ -37,10 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -292,7 +294,7 @@ fun HeadroomBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Glyph { Reticle, Lock, Reset, Power, Collapse }
+enum class Glyph { Reticle, Lock, Reset, Power, Collapse, Moon, Timer, Swap, Plus, Gear, Info, Chevron, Close, Check }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
@@ -330,6 +332,59 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
         Glyph.Collapse -> {
             line(0.62f, 0.2f, 0.32f, 0.5f)
             line(0.32f, 0.5f, 0.62f, 0.8f)
+        }
+        Glyph.Moon -> {
+            val outer = Path().apply { addOval(Rect(w * 0.16f, h * 0.16f, w * 0.84f, h * 0.84f)) }
+            val bite = Path().apply { addOval(Rect(w * 0.38f, h * 0.04f, w * 1.02f, h * 0.68f)) }
+            drawPath(Path().apply { op(outer, bite, PathOperation.Difference) }, color, style = s)
+        }
+        Glyph.Timer -> {
+            drawCircle(color, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.56f), style = s)
+            line(0.5f, 0.56f, 0.5f, 0.36f)
+            line(0.5f, 0.56f, 0.64f, 0.64f)
+            line(0.4f, 0.1f, 0.6f, 0.1f)
+        }
+        Glyph.Swap -> {
+            line(0.15f, 0.34f, 0.85f, 0.34f)
+            line(0.85f, 0.34f, 0.68f, 0.18f)
+            line(0.85f, 0.66f, 0.15f, 0.66f)
+            line(0.15f, 0.66f, 0.32f, 0.82f)
+        }
+        Glyph.Plus -> {
+            line(0.5f, 0.15f, 0.5f, 0.85f)
+            line(0.15f, 0.5f, 0.85f, 0.5f)
+        }
+        Glyph.Gear -> {
+            drawCircle(color, radius = w * 0.17f, style = s)
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val cx = kotlin.math.cos(a).toFloat()
+                val cy = kotlin.math.sin(a).toFloat()
+                drawLine(
+                    color,
+                    Offset(w * (0.5f + cx * 0.28f), h * (0.5f + cy * 0.28f)),
+                    Offset(w * (0.5f + cx * 0.42f), h * (0.5f + cy * 0.42f)),
+                    stroke,
+                    StrokeCap.Round
+                )
+            }
+        }
+        Glyph.Info -> {
+            drawCircle(color, radius = w * 0.4f, style = s)
+            line(0.5f, 0.45f, 0.5f, 0.72f)
+            drawCircle(color, radius = stroke * 0.7f, center = Offset(w * 0.5f, h * 0.3f))
+        }
+        Glyph.Chevron -> {
+            line(0.38f, 0.2f, 0.68f, 0.5f)
+            line(0.68f, 0.5f, 0.38f, 0.8f)
+        }
+        Glyph.Close -> {
+            line(0.22f, 0.22f, 0.78f, 0.78f)
+            line(0.78f, 0.22f, 0.22f, 0.78f)
+        }
+        Glyph.Check -> {
+            line(0.18f, 0.52f, 0.42f, 0.76f)
+            line(0.42f, 0.76f, 0.84f, 0.28f)
         }
     }
 }
