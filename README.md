@@ -29,7 +29,12 @@
 
 **Settings always come back.** Before Focus, the brightness lock or Boost changes a system setting, the user's original value is committed to storage. It is cleared only after the original is back. If the process is killed mid game, the next start restores Do Not Disturb and brightness at once, and the refresh rate and game mode as soon as Shizuku is ready. One mutex orders every Boost apply, restore and recovery, so fast game switching cannot interleave them.
 
-**Light by design.** No blur filters or looping animations in the lobby; icons are cached per package version; live stats run only while the app is on screen; the detector costs one usage events query a second.
+**Light by design.**
+* No Material library: text, dialogs and controls are drawn from Compose foundation with a small token set, and the bundled fonts are subset to the characters the app uses.
+* In game, the edge handle is a plain View. The Compose panel is created when you open it and disposed when it slides away, and the Shizuku service is unbound with it.
+* Live FPS and one second stats run only while the panel is open. With it closed, the session is sampled every five seconds with no privileged calls.
+* Game icons are decoded at display size into a small cache that is dropped when the app leaves the screen. Charts, glyphs and the emblem build their paths once per size.
+* The detector costs one usage events query a second.
 
 **Game detection without root or accessibility.**
 * A foreground service replays `UsageEvents.ACTIVITY_RESUMED` once a second through usage access, with a small overlapping window so late events are never missed.
@@ -39,8 +44,9 @@
 **An overlay that survives Android 12 through 15.**
 * Android 12 drops touches that pass through another app's opaque overlay. The reticle window's alpha is bound to `InputManager.getMaximumObscuringOpacityForTouch()`, so taps under it still reach the game.
 * The HUD runs in a `specialUse` foreground service with the Android 14 subtype property. It starts from the visible activity, or after a reboot through `BOOT_COMPLETED`, which Android 15 still allows for this service type. If a phone refuses the boot start, GameDeck posts a quiet notification that resumes detection with one tap. App updates do not restart it; detection resumes the next time GameDeck opens.
-* Compose renders inside a raw `WindowManager` window with its own lifecycle, ViewModel store and saved state owner.
-* The sidebar window is a small handle until opened, then grows to full screen with a scrim so taps cannot leak into the game. It shrinks back only after the slide out animation finishes.
+* The panel renders Compose inside a raw `WindowManager` window with its own lifecycle, ViewModel store and saved state owner.
+* The panel window is full screen with a scrim so taps cannot leak into the game, and it is removed only after the slide out animation finishes.
+* A permission dialog or the notification shade does not end a session: another app must stay in front for three seconds first.
 
 **Crash containment.**
 * The telemetry loop runs under a `CoroutineExceptionHandler`, so one bad sensor read cannot take the process down.
@@ -49,13 +55,15 @@
 
 **Honest telemetry.** The app shows only what Android actually exposes.
 * CPU load has been unreadable to apps since Android 8, so GameDeck shows clock speed and labels it as clock speed.
-* The display rate is labeled Hz, not FPS. True game FPS needs privileged access and is on the roadmap.
+* The display rate is labeled Hz, not FPS. Game FPS is counted only from frames the compositor presented in the last second, so a frozen game reads 0, and session reports leave FPS out when too little of the session was measured.
 * Thermal status comes from `PowerManager`, not a guess from battery temperature. Battery temperature is the fallback only when the device reports no headroom.
 
 **A release pipeline that cannot ship the wrong key.**
 * Every push runs unit tests, lint and a debug build.
 * Every push to `main` also builds a signed release and fails unless the certificate SHA1 matches the pinned fingerprint.
-* Version tags publish the signed APK to GitHub Releases. The workflow token is read only everywhere except the release job, and the keystore only ever exists in the runner's temp directory.
+* Version tags publish the exact APK that passed the certificate check, checked again before upload. The publishing job never sees the keystore.
+* The workflow token is read only everywhere except the release job, and every action is pinned to a full commit SHA.
+* A release build without the real key is left unsigned rather than signed with a debug key.
 
 **A small design system.** Navy panels, one blue accent with cyan lit edges, cut corner cards, monospaced numerals so live values never jitter, and one easing curve. See [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -65,7 +73,7 @@
 flowchart LR
     subgraph UI
         A[MainActivity<br/>Game Lobby · Toolbox]
-        SB[GameSidebar<br/>Compose in a WindowManager window]
+        SB[GameSidebar<br/>Compose panel, created on open]
     end
     subgraph Service
         S[OverlayService<br/>foreground service]
@@ -78,6 +86,7 @@ flowchart LR
         ST[GameDeckState]
     end
     P[(GameDeckPrefs)]
+    SH[Shell<br/>typed Shizuku calls]
 
     A -->|start / stop| S
     S --> D
@@ -87,6 +96,7 @@ flowchart LR
     A & S --> L
     SB --> F
     L & ST --> P
+    SB -->|Boost, FPS| SH
 ```
 
 | Layer | Package | Responsibility |
@@ -96,8 +106,12 @@ flowchart LR
 | Screens | `screens` | Game Lobby, Toolbox, Add games picker |
 | Overlay | `OverlayService`, `GameSidebar` | Detection loop, sidebar window, reticle, session lifecycle |
 | Detection | `core/detect` | Usage access check, foreground tracking, play time |
-| Library | `core/games` | Detected plus added games, icon colors for the featured card |
+| Library | `core/games` | Detected plus added games, a small icon cache, change notifications for the service |
 | Tools | `core/focus`, `core/state` | Do Not Disturb with restore, stopwatch, app state |
+| Performance | `core/perf` | Boost, brightness lock, FPS parsing |
+| Sessions | `core/sessions` | Session recording and an atomic, serialized store |
+| Recovery | `core/recovery` | Restores settings left changed by a killed process |
+| Shizuku bridge | `shell` | Typed AIDL calls, argument policy, process runner |
 | Telemetry | `core/telemetry` | Sampling plus pure math helpers covered by unit tests |
 
 ## Permissions
@@ -117,7 +131,7 @@ flowchart LR
 
 ## Privacy
 
-GameDeck has no network permission, so nothing can leave the device. Preferences and crash reports stay in app private storage and are deleted when you uninstall.
+GameDeck has no network permission, so nothing can leave the device. Preferences, session history and crash reports stay in app private storage, are excluded from cloud backup and device transfer, and are deleted when you uninstall.
 
 ## Build
 
@@ -139,6 +153,10 @@ Release builds read signing details from `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `
 
 * Fonts: [Barlow Semi Condensed](https://github.com/jpt/barlow) by Jeremy Tribby and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by JetBrains, both under the SIL Open Font License 1.1. Licenses are in [docs/licenses](docs/licenses).
 * UI audit method: [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky (@heydamir), CC BY 4.0.
+
+## License
+
+GameDeck is released under the [MIT License](LICENSE). Bundled fonts keep their own licenses, listed above.
 
 ## Author
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -74,7 +75,13 @@ fun GameSettingsDialog(
                 AppIcon(game.icon, 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(game.label, style = GameDeckTheme.type.titleMedium, color = TextHigh, maxLines = 1)
+                    Text(
+                        game.label,
+                        style = GameDeckTheme.type.titleMedium,
+                        color = TextHigh,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text("On when this game opens", style = GameDeckTheme.type.labelSmall, color = TextLow)
                 }
             }

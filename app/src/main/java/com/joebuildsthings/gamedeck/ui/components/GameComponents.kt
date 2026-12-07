@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,7 +39,11 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -320,9 +323,16 @@ fun ChevronButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     }
 }
 
-/** Square icon button that sits next to the primary action or in a toolbar. */
+/** Square icon button that sits next to the primary action or in a toolbar. [label] is read by screen readers. */
 @Composable
-fun SquareGlyphButton(glyph: Glyph, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 50.dp, lit: Float = 0.4f) {
+fun SquareGlyphButton(
+    glyph: Glyph,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 50.dp,
+    lit: Float = 0.4f
+) {
     val shape = rememberCutCorner(10.dp)
     Box(
         modifier
@@ -330,7 +340,8 @@ fun SquareGlyphButton(glyph: Glyph, onClick: () -> Unit, modifier: Modifier = Mo
             .glowBorder(Signature, shape, intensity = lit)
             .clip(shape)
             .background(BlueTint)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
         GlyphIcon(glyph, TextHigh)
@@ -381,9 +392,9 @@ private class SlantShape(private val slantLeft: Boolean) : Shape {
 fun AppIcon(bitmap: Bitmap?, size: Dp, modifier: Modifier = Modifier) {
     val image = remember(bitmap) { bitmap?.asImageBitmap() }
     if (image != null) {
-        Image(image, contentDescription = null, modifier = modifier.size(size).clip(RoundedCornerShape(size * 0.22f)))
+        Image(image, contentDescription = null, modifier = modifier.size(size).clip(rememberCutCorner(size * 0.2f)))
     } else {
-        Box(modifier.size(size).clip(RoundedCornerShape(size * 0.22f)).background(Carbon700))
+        Box(modifier.size(size).clip(rememberCutCorner(size * 0.2f)).background(Carbon700))
     }
 }
 
@@ -415,7 +426,8 @@ fun ToolTile(
             style = GameDeckTheme.type.labelSmall,
             color = if (active) TextHigh else if (locked) TextLow else TextMid,
             textAlign = TextAlign.Center,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

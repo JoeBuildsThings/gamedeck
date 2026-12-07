@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +39,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
@@ -63,6 +66,7 @@ import com.joebuildsthings.gamedeck.ui.components.RingGauge
 import com.joebuildsthings.gamedeck.ui.components.Text
 import com.joebuildsthings.gamedeck.ui.components.ToolTile
 import com.joebuildsthings.gamedeck.ui.components.headroomColor
+import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
@@ -175,7 +179,13 @@ private fun PerformancePanel(session: GameSession?, fps: FpsReading?, history: L
             AppIcon(session?.icon, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(session?.label ?: "GameDeck", style = GameDeckTheme.type.titleMedium, color = TextHigh, maxLines = 1)
+                Text(
+                    session?.label ?: "GameDeck",
+                    style = GameDeckTheme.type.titleMedium,
+                    color = TextHigh,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (session != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Session ", style = GameDeckTheme.type.labelMedium, color = TextMid)
@@ -209,7 +219,7 @@ private fun PerformancePanel(session: GameSession?, fps: FpsReading?, history: L
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(rememberCutCorner(8.dp))
                     .background(Carbon700)
                     .clickable(onClick = actions.onToggleBoost)
                     .padding(12.dp)
@@ -264,7 +274,11 @@ private fun ToolsPanel(actions: SidebarActions) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Tools", style = GameDeckTheme.type.titleMedium, color = TextHigh, modifier = Modifier.weight(1f))
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable { actions.onClose() },
+                Modifier
+                    .size(40.dp)
+                    .clip(rememberCutCorner(8.dp))
+                    .clickable(role = Role.Button) { actions.onClose() }
+                    .semantics { contentDescription = "Close sidebar" },
                 contentAlignment = Alignment.Center
             ) { GlyphIcon(Glyph.Close, TextMid) }
         }
@@ -282,7 +296,7 @@ private fun ToolsPanel(actions: SidebarActions) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(rememberCutCorner(8.dp))
                     .background(Carbon700)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
