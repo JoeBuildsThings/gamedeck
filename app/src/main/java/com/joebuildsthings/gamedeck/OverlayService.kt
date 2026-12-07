@@ -1,9 +1,5 @@
 package com.joebuildsthings.gamedeck
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -28,7 +24,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -43,6 +38,7 @@ import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.core.perf.FpsMeter
 import com.joebuildsthings.gamedeck.core.perf.FpsReading
 import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
+import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
@@ -86,8 +82,6 @@ class OverlayService : Service() {
         const val ACTION_SHOW = "com.joebuildsthings.gamedeck.SHOW"
         const val ACTION_STOP = "com.joebuildsthings.gamedeck.STOP"
         const val EXTRA_PACKAGE = "package"
-        private const val CHANNEL_ID = "gamedeck_overlay"
-        private const val NOTIFICATION_ID = 1
         private const val TAG = "GameDeck"
         private const val DETECT_INTERVAL_MS = 1000L
         private const val LIBRARY_REFRESH_MS = 60_000L
@@ -146,6 +140,7 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Recovery.restoreLocalSettings(this)
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -158,8 +153,8 @@ class OverlayService : Service() {
         try {
             ServiceCompat.startForeground(
                 this,
-                NOTIFICATION_ID,
-                buildNotification(),
+                GameDeckNotifications.SERVICE_ID,
+                GameDeckNotifications.serviceNotification(this),
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 } else {
@@ -176,6 +171,7 @@ class OverlayService : Service() {
             shutdown()
             return START_NOT_STICKY
         }
+        GameDeckNotifications.cancelResume(this)
         GameDeckState.setServiceRunning(true)
         Shell.refreshState()
         when (intent?.action) {
@@ -307,12 +303,18 @@ class OverlayService : Service() {
         endSession(keepService = true)
     }
 
-    /** Undoes every system change a session made. Safe to call more than once. */
+    /**
+     * Undoes every system change a session made. Safe to call more than once. Boost restores
+     * on the service scope but outside its cancellation, so stopping the service cannot cut
+     * a restore short, and Boost's mutex queues it ahead of any later apply.
+     */
     private fun restoreSystem() {
         FocusMode.disable(this)
         BrightnessLock.unlock(this)
-        if (Boost.active.value) {
-            CoroutineScope(Dispatchers.IO).launch { runCatching { Boost.restore() } }
+        scope.launch(NonCancellable) {
+            Boost.restore(this@OverlayService)
+            // The privileged process is only needed while a game is open.
+            if (session.value == null) Shell.unbind()
         }
     }
 
@@ -532,7 +534,7 @@ class OverlayService : Service() {
         }
         scope.launch {
             if (Boost.active.value) {
-                Boost.restore()
+                Boost.restore(this@OverlayService)
                 updateProfile { it.copy(boost = false) }
             } else if (Boost.apply(this@OverlayService, pkg)) {
                 updateProfile { it.copy(boost = true) }
@@ -613,25 +615,4 @@ class OverlayService : Service() {
     }
 
     // endregion
-
-    private fun buildNotification(): Notification {
-        val mgr = getSystemService(NotificationManager::class.java)
-        if (mgr != null && mgr.getNotificationChannel(CHANNEL_ID) == null) {
-            mgr.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, getString(R.string.overlay_channel), NotificationManager.IMPORTANCE_LOW).apply {
-                    setShowBadge(false)
-                    enableVibration(false)
-                }
-            )
-        }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GameDeck")
-            .setContentText("Watching for games")
-            .setSmallIcon(R.drawable.ic_stat_gamedeck)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-    }
 }

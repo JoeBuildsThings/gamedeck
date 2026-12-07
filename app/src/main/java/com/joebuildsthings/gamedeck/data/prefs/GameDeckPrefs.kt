@@ -1,6 +1,8 @@
 package com.joebuildsthings.gamedeck.data.prefs
 
 import android.content.Context
+import android.content.SharedPreferences
+import com.joebuildsthings.gamedeck.core.recovery.RefreshOriginal
 
 object GameDeckPrefs {
 
@@ -15,6 +17,14 @@ object GameDeckPrefs {
     private const val KEY_PROFILE_PREFIX = "profile_"
     private const val KEY_LAST_GAME = "last_game"
     private const val KEY_LAST_SUMMARY = "last_summary"
+
+    // Restore snapshot: the user's original values, written before a tool changes them.
+    private const val KEY_RESTORE_DND = "restore_dnd"
+    private const val KEY_RESTORE_BRIGHTNESS = "restore_brightness"
+    private const val KEY_RESTORE_REFRESH = "restore_refresh"
+    private const val KEY_RESTORE_MIN_RATE = "restore_min_rate"
+    private const val KEY_RESTORE_PEAK_RATE = "restore_peak_rate"
+    private const val KEY_RESTORE_GAME_PACKAGE = "restore_game_package"
 
     const val DEFAULT_HANDLE_Y = 240
 
@@ -82,4 +92,56 @@ object GameDeckPrefs {
     fun saveLastGame(context: Context, packageName: String, summary: String?) {
         prefs(context).edit().putString(KEY_LAST_GAME, packageName).putString(KEY_LAST_SUMMARY, summary).apply()
     }
+
+    // region restore snapshot
+    // Written with commit(), not apply(): the original must be on disk before the system
+    // setting changes, or a process kill in between would lose it. Each writer returns false
+    // when the write failed, and callers then leave the system setting alone.
+
+    fun restoreDnd(context: Context): Int? = prefs(context).intOrNull(KEY_RESTORE_DND)
+
+    fun saveRestoreDnd(context: Context, filter: Int): Boolean =
+        prefs(context).edit().putInt(KEY_RESTORE_DND, filter).commit()
+
+    fun clearRestoreDnd(context: Context): Boolean = prefs(context).edit().remove(KEY_RESTORE_DND).commit()
+
+    fun restoreBrightness(context: Context): Int? = prefs(context).intOrNull(KEY_RESTORE_BRIGHTNESS)
+
+    fun saveRestoreBrightness(context: Context, mode: Int): Boolean =
+        prefs(context).edit().putInt(KEY_RESTORE_BRIGHTNESS, mode).commit()
+
+    fun clearRestoreBrightness(context: Context): Boolean =
+        prefs(context).edit().remove(KEY_RESTORE_BRIGHTNESS).commit()
+
+    fun restoreRefresh(context: Context): RefreshOriginal? {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_RESTORE_REFRESH, false)) return null
+        return RefreshOriginal(p.getString(KEY_RESTORE_MIN_RATE, null), p.getString(KEY_RESTORE_PEAK_RATE, null))
+    }
+
+    fun saveRestoreRefresh(context: Context, original: RefreshOriginal): Boolean =
+        prefs(context).edit()
+            .putBoolean(KEY_RESTORE_REFRESH, true)
+            .putString(KEY_RESTORE_MIN_RATE, original.min)
+            .putString(KEY_RESTORE_PEAK_RATE, original.peak)
+            .commit()
+
+    fun clearRestoreRefresh(context: Context): Boolean =
+        prefs(context).edit()
+            .remove(KEY_RESTORE_REFRESH)
+            .remove(KEY_RESTORE_MIN_RATE)
+            .remove(KEY_RESTORE_PEAK_RATE)
+            .commit()
+
+    fun restoreGamePackage(context: Context): String? = prefs(context).getString(KEY_RESTORE_GAME_PACKAGE, null)
+
+    fun saveRestoreGamePackage(context: Context, packageName: String): Boolean =
+        prefs(context).edit().putString(KEY_RESTORE_GAME_PACKAGE, packageName).commit()
+
+    fun clearRestoreGamePackage(context: Context): Boolean =
+        prefs(context).edit().remove(KEY_RESTORE_GAME_PACKAGE).commit()
+
+    private fun SharedPreferences.intOrNull(key: String): Int? = if (contains(key)) getInt(key, 0) else null
+
+    // endregion
 }

@@ -1,13 +1,11 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.core.perf.BoostCommands
 import com.joebuildsthings.gamedeck.core.perf.FpsMath
 import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PerfLogicTest {
@@ -49,19 +47,6 @@ class PerfLogicTest {
         val rows = (0 until 10).joinToString("\n") { i -> val t = 1_000_000_000L + i * 16_666_667L; "$t\t$t\t$t" }
         val reading = FpsMath.parseLatency("16666667\n$rows", nowNs = 10_000_000_000L)
         assertEquals(0f, reading!!.fps, 0f)
-    }
-
-    @Test
-    fun quote_escapesSingleQuotes() {
-        assertEquals("'a b'", FpsMath.quote("a b"))
-        assertEquals("'it'\\''s'", FpsMath.quote("it's"))
-    }
-
-    @Test
-    fun boost_restoresOrDeletesEachSetting() {
-        assertEquals("settings delete system min_refresh_rate", BoostCommands.restoreSetting("min_refresh_rate", "null"))
-        assertEquals("settings put system peak_refresh_rate 90.0", BoostCommands.restoreSetting("peak_refresh_rate", "90.0"))
-        assertTrue(BoostCommands.apply("com.game.x", 120).contains("cmd game mode performance com.game.x"))
     }
 
     @Test

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,6 +63,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PLAY = "com.joebuildsthings.gamedeck.PLAY"
         const val ACTION_SETUP_SHIZUKU = "com.joebuildsthings.gamedeck.SETUP_SHIZUKU"
         const val EXTRA_PACKAGE = "package"
+        private const val TAG = "GameDeck"
     }
 
     private var pendingGame: String? = null
@@ -143,7 +146,8 @@ class MainActivity : ComponentActivity() {
                 GameDeckApp(host = this)
             }
         }
-        handleIntent(intent)
+        // A recreated activity has already handled its launch intent.
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,12 +155,30 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    /**
+     * This activity is exported, so any app can send it an intent. A play request is honoured
+     * only for a game in the user's library that can actually be launched.
+     */
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
-            ACTION_PLAY -> intent.getStringExtra(EXTRA_PACKAGE)?.let { startGame(it) }
+            ACTION_PLAY -> {
+                val pkg = try {
+                    intent.getStringExtra(EXTRA_PACKAGE)
+                } catch (e: RuntimeException) {
+                    // Malformed extras from another app fail to unparcel.
+                    Log.w(TAG, "Ignoring a play request with unreadable extras", e)
+                    null
+                } ?: return
+                lifecycleScope.launch {
+                    if (isPlayable(pkg)) startGame(pkg) else Log.w(TAG, "Ignoring a play request for a package outside the library")
+                }
+            }
             ACTION_SETUP_SHIZUKU -> requestedTab.value = 1
         }
     }
+
+    private suspend fun isPlayable(pkg: String): Boolean =
+        pkg in GameLibrary.libraryPackages(this) && packageManager.getLaunchIntentForPackage(pkg) != null
 
     override fun onResume() {
         super.onResume()

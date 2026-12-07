@@ -21,6 +21,14 @@
 
 **Honest performance tools.** A normal app cannot change CPU or GPU clocks, so GameDeck does not pretend to. Boost only uses what Android exposes to shell level access through Shizuku, records every value it changes, and puts each one back when the game closes. FPS is counted from present timestamps in `dumpsys SurfaceFlinger --latency`, with the parser covered by unit tests.
 
+**A narrow privileged bridge.**
+* The Shizuku service has no generic command entry point. It exposes seven typed calls (read, write or delete one of two refresh rate settings, set a game mode, clear cached apps, list layers, read one layer's frame times) and nothing else.
+* Every argument is treated as untrusted: setting keys and game modes are allowlisted, refresh rates must be finite and between 30 and 240 Hz, package names are restricted to Java package form, and layer names reject control characters.
+* Commands run as fixed argument arrays against native binaries (`cmd`, `dumpsys`), never through a shell, so quoting tricks have nothing to attack. Only GameDeck's own uid may call the service, and replies are capped at 256 KB to stay far below the Binder transaction limit.
+* The privileged process runs only while it is needed and is stopped when the game closes.
+
+**Settings always come back.** Before Focus, the brightness lock or Boost changes a system setting, the user's original value is committed to storage. It is cleared only after the original is back. If the process is killed mid game, the next start restores Do Not Disturb and brightness at once, and the refresh rate and game mode as soon as Shizuku is ready. One mutex orders every Boost apply, restore and recovery, so fast game switching cannot interleave them.
+
 **Light by design.** No blur filters or looping animations in the lobby; icons are cached per package version; live stats run only while the app is on screen; the detector costs one usage events query a second.
 
 **Game detection without root or accessibility.**
@@ -30,7 +38,7 @@
 
 **An overlay that survives Android 12 through 15.**
 * Android 12 drops touches that pass through another app's opaque overlay. The reticle window's alpha is bound to `InputManager.getMaximumObscuringOpacityForTouch()`, so taps under it still reach the game.
-* The HUD runs in a `specialUse` foreground service with the Android 14 subtype property. It only starts from the visible activity, which satisfies the Android 15 rule for apps that hold the overlay permission.
+* The HUD runs in a `specialUse` foreground service with the Android 14 subtype property. It starts from the visible activity, or after a reboot through `BOOT_COMPLETED`, which Android 15 still allows for this service type. If a phone refuses the boot start, GameDeck posts a quiet notification that resumes detection with one tap. App updates do not restart it; detection resumes the next time GameDeck opens.
 * Compose renders inside a raw `WindowManager` window with its own lifecycle, ViewModel store and saved state owner.
 * The sidebar window is a small handle until opened, then grows to full screen with a scrim so taps cannot leak into the game. It shrinks back only after the slide out animation finishes.
 
@@ -103,7 +111,7 @@ flowchart LR
 | Do Not Disturb access (optional) | Lets Focus silence notifications in game | First tap on Focus |
 | Modify system settings (optional) | Lets the brightness lock turn adaptive brightness off | First tap on Brightness |
 | Notifications | Shows the "watching for games" notification | First game start. Everything works without it. |
-| Run at startup | Restarts detection after a reboot | Granted at install |
+| Run at startup | Restarts detection after a reboot, or offers a one tap resume if the phone refuses | Granted at install |
 
 **Deliberately not requested:** internet access, accessibility services, `QUERY_ALL_PACKAGES`, root.
 
