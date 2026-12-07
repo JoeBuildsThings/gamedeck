@@ -27,8 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -36,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -59,6 +58,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Carbon600
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Danger
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
 import com.joebuildsthings.gamedeck.ui.theme.Ok
@@ -107,7 +107,7 @@ fun Panel(
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
+        style = GameDeckTheme.type.labelMedium,
         color = TextMid,
         modifier = modifier.padding(start = 4.dp)
     )
@@ -146,14 +146,14 @@ fun Readout(
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = unit,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = GameDeckTheme.type.labelMedium,
                     color = TextMid,
                     modifier = Modifier.padding(bottom = 3.dp)
                 )
             }
         }
         Spacer(Modifier.height(2.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextLow)
+        Text(text = label, style = GameDeckTheme.type.labelSmall, color = TextLow)
     }
 }
 
@@ -195,7 +195,7 @@ fun SegmentedControl(
                         .clickable { onSelect(index) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(option, style = MaterialTheme.typography.labelLarge, color = color)
+                    Text(option, style = GameDeckTheme.type.labelLarge, color = color)
                 }
             }
         }
@@ -225,7 +225,7 @@ fun PrimaryButton(
     ) {
         AnimatedValue(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = GameDeckTheme.type.labelLarge,
             color = if (filled) Color.White else TextHigh
         )
     }
@@ -248,14 +248,14 @@ fun ListRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge,
+            style = GameDeckTheme.type.bodyLarge,
             color = TextHigh,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.width(12.dp))
-        Text(text = value, style = NumStyle.Small, color = valueColor, maxLines = 1)
+        Text(text = value, style = GameDeckTheme.type.labelMedium, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -296,12 +296,41 @@ fun HeadroomBar(fraction: Float, modifier: Modifier = Modifier) {
 
 enum class Glyph { Reticle, Lock, Reset, Power, Collapse, Moon, Timer, Swap, Plus, Gear, Info, Chevron, Close, Check, Home, Grid, Bolt, Sun, History }
 
+/** Glyphs are drawn, not loaded: no vector resources, and filled shapes are built once per size. */
 @Composable
 fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
-    Canvas(modifier.size(size)) { drawGlyph(glyph, tint) }
+    Spacer(
+        modifier.size(size).drawWithCache {
+            val shape = glyphPath(glyph, this.size)
+            onDrawBehind { drawGlyph(glyph, tint, shape) }
+        }
+    )
 }
 
-private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
+/** The glyphs that need a Path, built in the draw cache instead of on every frame. */
+private fun glyphPath(glyph: Glyph, size: Size): Path? {
+    val w = size.width
+    val h = size.height
+    return when (glyph) {
+        Glyph.Moon -> {
+            val outer = Path().apply { addOval(Rect(w * 0.16f, h * 0.16f, w * 0.84f, h * 0.84f)) }
+            val bite = Path().apply { addOval(Rect(w * 0.38f, h * 0.04f, w * 1.02f, h * 0.68f)) }
+            Path().apply { op(outer, bite, PathOperation.Difference) }
+        }
+        Glyph.Bolt -> Path().apply {
+            moveTo(w * 0.58f, h * 0.06f)
+            lineTo(w * 0.24f, h * 0.56f)
+            lineTo(w * 0.5f, h * 0.56f)
+            lineTo(w * 0.42f, h * 0.94f)
+            lineTo(w * 0.76f, h * 0.42f)
+            lineTo(w * 0.5f, h * 0.42f)
+            close()
+        }
+        else -> null
+    }
+}
+
+private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, shape: Path?) {
     val w = size.width
     val h = size.height
     val stroke = 1.75.dp.toPx()
@@ -333,11 +362,7 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             line(0.62f, 0.2f, 0.32f, 0.5f)
             line(0.32f, 0.5f, 0.62f, 0.8f)
         }
-        Glyph.Moon -> {
-            val outer = Path().apply { addOval(Rect(w * 0.16f, h * 0.16f, w * 0.84f, h * 0.84f)) }
-            val bite = Path().apply { addOval(Rect(w * 0.38f, h * 0.04f, w * 1.02f, h * 0.68f)) }
-            drawPath(Path().apply { op(outer, bite, PathOperation.Difference) }, color, style = s)
-        }
+        Glyph.Moon, Glyph.Bolt -> if (shape != null) drawPath(shape, color, style = s)
         Glyph.Timer -> {
             drawCircle(color, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.56f), style = s)
             line(0.5f, 0.56f, 0.5f, 0.36f)
@@ -397,18 +422,6 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             drawRect(color, Offset(w * 0.14f, h * 0.56f), Size(w * 0.3f, h * 0.3f), style = s)
             drawRect(color, Offset(w * 0.56f, h * 0.56f), Size(w * 0.3f, h * 0.3f), style = s)
         }
-        Glyph.Bolt -> {
-            val bolt = Path().apply {
-                moveTo(w * 0.58f, h * 0.06f)
-                lineTo(w * 0.24f, h * 0.56f)
-                lineTo(w * 0.5f, h * 0.56f)
-                lineTo(w * 0.42f, h * 0.94f)
-                lineTo(w * 0.76f, h * 0.42f)
-                lineTo(w * 0.5f, h * 0.42f)
-                close()
-            }
-            drawPath(bolt, color, style = s)
-        }
         Glyph.Sun -> {
             drawCircle(color, radius = w * 0.18f, style = s)
             for (i in 0 until 8) {
@@ -453,6 +466,6 @@ fun ToolButton(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         GlyphIcon(glyph, if (active) tint else TextHigh)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) TextHigh else TextMid)
+        Text(label, style = GameDeckTheme.type.labelSmall, color = if (active) TextHigh else TextMid)
     }
 }

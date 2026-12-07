@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -54,6 +52,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Carbon900
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
 import com.joebuildsthings.gamedeck.ui.theme.Signature
@@ -165,7 +164,7 @@ fun RingGauge(
             }
             Text(value, style = NumStyle.Small.copy(fontSize = NumStyle.Small.fontSize * 0.82f), color = TextHigh, maxLines = 1)
         }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TextLow, maxLines = 1)
+        Text(label, style = GameDeckTheme.type.labelSmall, color = TextLow, maxLines = 1)
     }
 }
 
@@ -175,90 +174,124 @@ private const val MARK_PATH = "M40,36 H68 C76.5,36 81.5,42 82.5,50 L84.5,62 C85.
 /**
  * Central emblem with HUD rings. Static between game switches; [turn] animates the rings
  * a short way when the selected game changes, so nothing redraws while the lobby is idle.
+ * Paths, brushes and tick positions are built once per size; only the rotation is read
+ * while drawing.
  */
 @Composable
 fun Emblem(turn: Float, modifier: Modifier = Modifier) {
     val rotation by animateFloatAsState(turn, Motion.medium(), label = "emblemTurn")
     val mark = remember { PathParser().parsePathString(MARK_PATH).toPath() }
-    Canvas(modifier) {
-        val r = size.minDimension / 2f
-        val c = center
-        drawCircle(Brush.radialGradient(listOf(Signature.copy(alpha = 0.25f), Color.Transparent), c, r), radius = r)
-        drawCircle(Carbon600, radius = r * 0.97f, style = Stroke(1.dp.toPx()))
-        rotate(rotation, c) {
-            for (i in 0 until 72) {
+    Spacer(
+        modifier.drawWithCache {
+            val r = size.minDimension / 2f
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val glow = Brush.radialGradient(listOf(Signature.copy(alpha = 0.25f), Color.Transparent), c, r)
+            val rim = Stroke(1.dp.toPx())
+            val majorTick = Signature.copy(alpha = 0.7f)
+            val majorWidth = 2.dp.toPx()
+            val minorWidth = 1.dp.toPx()
+            val tickStart = FloatArray(TICKS * 2)
+            val tickEnd = FloatArray(TICKS * 2)
+            for (i in 0 until TICKS) {
                 val a = Math.toRadians(i * 5.0)
-                val major = i % 6 == 0
-                val len = if (major) 0.07f else 0.035f
+                val len = if (i % 6 == 0) 0.07f else 0.035f
                 val cos = kotlin.math.cos(a).toFloat()
                 val sin = kotlin.math.sin(a).toFloat()
-                drawLine(
-                    if (major) Signature.copy(alpha = 0.7f) else Carbon600,
-                    Offset(c.x + cos * r * 0.9f, c.y + sin * r * 0.9f),
-                    Offset(c.x + cos * r * (0.9f - len), c.y + sin * r * (0.9f - len)),
-                    if (major) 2.dp.toPx() else 1.dp.toPx()
-                )
+                tickStart[i * 2] = c.x + cos * r * 0.9f
+                tickStart[i * 2 + 1] = c.y + sin * r * 0.9f
+                tickEnd[i * 2] = c.x + cos * r * (0.9f - len)
+                tickEnd[i * 2 + 1] = c.y + sin * r * (0.9f - len)
             }
-            val arc = Size(r * 1.5f, r * 1.5f)
-            val tl = Offset(c.x - r * 0.75f, c.y - r * 0.75f)
-            drawArc(Signature, 200f, 80f, false, tl, arc, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(Cyan.copy(alpha = 0.7f), 20f, 50f, false, tl, arc, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-        }
-        rotate(-rotation * 0.6f, c) {
-            drawCircle(
-                Signature.copy(alpha = 0.4f),
-                radius = r * 0.62f,
-                style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 7.dp.toPx())))
-            )
-        }
-        // Hexagon core.
-        val hr = r * 0.46f
-        val hex = Path().apply {
-            for (i in 0..5) {
-                val a = Math.toRadians(60.0 * i - 90.0)
-                val x = c.x + kotlin.math.cos(a).toFloat() * hr
-                val y = c.y + kotlin.math.sin(a).toFloat() * hr
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            val arcSize = Size(r * 1.5f, r * 1.5f)
+            val arcTopLeft = Offset(c.x - r * 0.75f, c.y - r * 0.75f)
+            val arcStroke = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+            val dashed = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 7.dp.toPx())))
+            val hr = r * 0.46f
+            val hex = Path().apply {
+                for (i in 0..5) {
+                    val a = Math.toRadians(60.0 * i - 90.0)
+                    val x = c.x + kotlin.math.cos(a).toFloat() * hr
+                    val y = c.y + kotlin.math.sin(a).toFloat() * hr
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
             }
-            close()
-        }
-        drawPath(hex, Brush.radialGradient(listOf(BlueTint, Carbon900), c, hr))
-        drawPath(hex, Signature.copy(alpha = 0.18f), style = Stroke(10.dp.toPx()))
-        drawPath(hex, Brush.linearGradient(listOf(Signature, Cyan, Signature)), style = Stroke(2.dp.toPx()))
-        // Controller mark, scaled from its 108 unit icon grid.
-        val markScale = hr * 1.1f / 62f
-        translate(c.x - 54f * markScale, c.y - 54f * markScale) {
-            scale(markScale, markScale, pivot = Offset.Zero) {
-                drawPath(mark, Brush.verticalGradient(listOf(Cyan, Signature), 36f, 72f))
+            val hexFill = Brush.radialGradient(listOf(BlueTint, Carbon900), c, hr)
+            val hexHalo = Stroke(10.dp.toPx())
+            val hexEdge = Brush.linearGradient(listOf(Signature, Cyan, Signature))
+            val hexStroke = Stroke(2.dp.toPx())
+            val markBrush = Brush.verticalGradient(listOf(Cyan, Signature), 36f, 72f)
+            // Controller mark, scaled from its 108 unit icon grid.
+            val markScale = hr * 1.1f / 62f
+            onDrawBehind {
+                drawCircle(glow, radius = r)
+                drawCircle(Carbon600, radius = r * 0.97f, style = rim)
+                rotate(rotation, c) {
+                    for (i in 0 until TICKS) {
+                        val major = i % 6 == 0
+                        drawLine(
+                            if (major) majorTick else Carbon600,
+                            Offset(tickStart[i * 2], tickStart[i * 2 + 1]),
+                            Offset(tickEnd[i * 2], tickEnd[i * 2 + 1]),
+                            if (major) majorWidth else minorWidth
+                        )
+                    }
+                    drawArc(Signature, 200f, 80f, false, arcTopLeft, arcSize, style = arcStroke)
+                    drawArc(Cyan.copy(alpha = 0.7f), 20f, 50f, false, arcTopLeft, arcSize, style = arcStroke)
+                }
+                rotate(-rotation * 0.6f, c) {
+                    drawCircle(Signature.copy(alpha = 0.4f), radius = r * 0.62f, style = dashed)
+                }
+                drawPath(hex, hexFill)
+                drawPath(hex, Signature.copy(alpha = 0.18f), style = hexHalo)
+                drawPath(hex, hexEdge, style = hexStroke)
+                translate(c.x - 54f * markScale, c.y - 54f * markScale) {
+                    scale(markScale, markScale, pivot = Offset.Zero) {
+                        drawPath(mark, markBrush)
+                    }
+                }
             }
         }
-    }
+    )
 }
 
-/** Simple line chart for FPS and temperature history. */
+private const val TICKS = 72
+
+/** Simple line chart for FPS and temperature history. The path is rebuilt only when the data or size changes. */
 @Composable
 fun LineChart(values: List<Float>, modifier: Modifier = Modifier, color: Color = Cyan, minValue: Float? = null, maxValue: Float? = null) {
-    Canvas(modifier) {
-        drawLine(Carbon600, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-        if (values.size < 2) return@Canvas
-        val lo = minValue ?: values.min()
-        val hi = (maxValue ?: values.max()).let { if (it - lo < 1f) lo + 1f else it }
-        val step = size.width / (values.size - 1)
-        val line = Path()
-        values.forEachIndexed { i, v ->
-            val x = i * step
-            val y = size.height - ((v - lo) / (hi - lo)).coerceIn(0f, 1f) * size.height
-            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+    Spacer(
+        modifier.drawWithCache {
+            val baseline = 1.dp.toPx()
+            if (values.size < 2) {
+                return@drawWithCache onDrawBehind {
+                    drawLine(Carbon600, Offset(0f, size.height), Offset(size.width, size.height), baseline)
+                }
+            }
+            val lo = minValue ?: values.min()
+            val hi = (maxValue ?: values.max()).let { if (it - lo < 1f) lo + 1f else it }
+            val step = size.width / (values.size - 1)
+            val line = Path()
+            values.forEachIndexed { i, v ->
+                val x = i * step
+                val y = size.height - ((v - lo) / (hi - lo)).coerceIn(0f, 1f) * size.height
+                if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+            }
+            val fill = Path().apply {
+                addPath(line)
+                lineTo(size.width, size.height)
+                lineTo(0f, size.height)
+                close()
+            }
+            val fillBrush = Brush.verticalGradient(listOf(color.copy(alpha = 0.25f), Color.Transparent))
+            val lineStroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            onDrawBehind {
+                drawLine(Carbon600, Offset(0f, size.height), Offset(size.width, size.height), baseline)
+                drawPath(fill, fillBrush)
+                drawPath(line, color, style = lineStroke)
+            }
         }
-        val fill = Path().apply {
-            addPath(line)
-            lineTo(size.width, size.height)
-            lineTo(0f, size.height)
-            close()
-        }
-        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.25f), Color.Transparent)))
-        drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    )
 }
 
 /** Primary action with chevrons, the gaming phone "start" control. */
@@ -283,7 +316,7 @@ fun ChevronButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
                 drawLine(Color.White, Offset(x + size.width * 0.4f, size.height / 2f), Offset(x, size.height), s, StrokeCap.Round)
             }
         }
-        Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Text(text, style = GameDeckTheme.type.titleMedium, color = Color.White)
     }
 }
 
@@ -324,7 +357,7 @@ fun AngledTabs(labels: List<String>, glyphs: List<Glyph>, selected: Int, onSelec
             ) {
                 GlyphIcon(glyphs[index], if (on) TextHigh else TextMid, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) TextHigh else TextMid)
+                Text(label, style = GameDeckTheme.type.labelLarge, color = if (on) TextHigh else TextMid)
             }
         }
     }
@@ -379,7 +412,7 @@ fun ToolTile(
         GlyphIcon(glyph, if (active) tint else if (locked) TextLow else TextHigh)
         Text(
             label,
-            style = MaterialTheme.typography.labelSmall,
+            style = GameDeckTheme.type.labelSmall,
             color = if (active) TextHigh else if (locked) TextLow else TextMid,
             textAlign = TextAlign.Center,
             maxLines = 1

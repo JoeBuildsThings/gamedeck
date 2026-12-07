@@ -22,8 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,8 +36,10 @@ import com.joebuildsthings.gamedeck.ui.components.ListRow
 import com.joebuildsthings.gamedeck.ui.components.Panel
 import com.joebuildsthings.gamedeck.ui.components.SectionLabel
 import com.joebuildsthings.gamedeck.ui.components.SegmentedControl
+import com.joebuildsthings.gamedeck.ui.components.Text
 import com.joebuildsthings.gamedeck.ui.theme.BlueText
 import com.joebuildsthings.gamedeck.ui.theme.Carbon600
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.Ok
 import com.joebuildsthings.gamedeck.ui.theme.Signature
@@ -160,8 +160,8 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = TextHigh, modifier = Modifier.weight(1f))
-        Text(if (on) "On" else "Off", style = MaterialTheme.typography.labelMedium, color = if (on) Ok else TextMid)
+        Text(label, style = GameDeckTheme.type.bodyLarge, color = TextHigh, modifier = Modifier.weight(1f))
+        Text(if (on) "On" else "Off", style = GameDeckTheme.type.labelMedium, color = if (on) Ok else TextMid)
         Spacer(Modifier.width(12.dp))
         Box(
             Modifier

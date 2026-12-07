@@ -133,8 +133,8 @@ object Shell {
     suspend fun getSurfaceFlingerLatency(layer: String): String? =
         call("getSurfaceFlingerLatency") { it.getSurfaceFlingerLatency(layer) }
 
-    /** Stops the privileged process. The next call starts it again. */
-    suspend fun unbind() {
+    /** Stops the privileged process once no call is in flight. The next call starts it again. */
+    suspend fun unbind() = mutex.withLock {
         withContext(Dispatchers.Main) {
             if (service == null && !binding) return@withContext
             service = null

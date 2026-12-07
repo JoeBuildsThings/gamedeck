@@ -104,6 +104,8 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.09.03"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM tests; android.jar only ships stubs.
+    testImplementation("org.json:json:20240303")
 }

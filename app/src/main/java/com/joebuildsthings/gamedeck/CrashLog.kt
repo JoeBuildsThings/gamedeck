@@ -2,10 +2,12 @@ package com.joebuildsthings.gamedeck
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -16,6 +18,7 @@ import java.util.Locale
  */
 object CrashLog {
 
+    private const val TAG = "GameDeckCrash"
     private const val FILE_NAME = "last_crash.txt"
     private var installed = false
 
@@ -43,12 +46,18 @@ object CrashLog {
     fun read(context: Context): String? {
         val file = File(context.filesDir, FILE_NAME)
         if (!file.exists()) return null
-        return runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+        return try {
+            file.readText().takeIf { it.isNotBlank() }
+        } catch (e: IOException) {
+            Log.w(TAG, "Reading the crash report failed", e)
+            null
+        }
     }
 
     fun clear(context: Context) {
         _latestCrash.value = null
-        runCatching { File(context.filesDir, FILE_NAME).delete() }
+        val file = File(context.filesDir, FILE_NAME)
+        if (file.exists() && !file.delete()) Log.w(TAG, "Deleting the crash report failed")
     }
 
     private fun writeReport(context: Context, source: String, error: Throwable) {
@@ -61,6 +70,10 @@ object CrashLog {
             appendLine(error.stackTraceToString())
         }
         _latestCrash.value = report
-        runCatching { File(context.filesDir, FILE_NAME).writeText(report) }
+        try {
+            File(context.filesDir, FILE_NAME).writeText(report)
+        } catch (e: IOException) {
+            Log.e(TAG, "Writing the crash report failed", e)
+        }
     }
 }

@@ -23,8 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +46,7 @@ import com.joebuildsthings.gamedeck.ui.components.Emblem
 import com.joebuildsthings.gamedeck.ui.components.Glyph
 import com.joebuildsthings.gamedeck.ui.components.GlyphIcon
 import com.joebuildsthings.gamedeck.ui.components.SquareGlyphButton
+import com.joebuildsthings.gamedeck.ui.components.Text
 import com.joebuildsthings.gamedeck.ui.components.glowBorder
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Barlow
@@ -55,6 +54,7 @@ import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
@@ -137,11 +137,11 @@ fun LobbyScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             playTime[game.packageName]?.let { "Played ${PlayTime.format(it)} this week" } ?: "Ready to play",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = GameDeckTheme.type.labelMedium,
                             color = TextMid
                         )
                         lastSessions[game.packageName]?.let {
-                            Text("Last session $it", style = MaterialTheme.typography.labelSmall, color = TextLow)
+                            Text("Last session $it", style = GameDeckTheme.type.labelSmall, color = TextLow)
                         }
                         Spacer(Modifier.height(22.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,13 +195,13 @@ private fun GameList(
                 Column(Modifier.weight(1f)) {
                     Text(
                         game.label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = GameDeckTheme.type.labelLarge,
                         color = if (on) TextHigh else TextMid,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     playTime[game.packageName]?.let {
-                        Text(PlayTime.format(it), style = MaterialTheme.typography.labelSmall, color = TextLow)
+                        Text(PlayTime.format(it), style = GameDeckTheme.type.labelSmall, color = TextLow)
                     }
                 }
             }
@@ -219,7 +219,7 @@ private fun GameList(
                     GlyphIcon(Glyph.Plus, Cyan)
                 }
                 Spacer(Modifier.width(12.dp))
-                Text("Add", style = MaterialTheme.typography.labelLarge, color = TextHigh)
+                Text("Add", style = GameDeckTheme.type.labelLarge, color = TextHigh)
             }
         }
     }

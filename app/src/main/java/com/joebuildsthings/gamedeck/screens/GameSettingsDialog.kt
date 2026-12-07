@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,11 +26,13 @@ import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
 import com.joebuildsthings.gamedeck.ui.components.AppIcon
 import com.joebuildsthings.gamedeck.ui.components.Glyph
+import com.joebuildsthings.gamedeck.ui.components.Text
 import com.joebuildsthings.gamedeck.ui.components.ToolTile
 import com.joebuildsthings.gamedeck.ui.components.glowBorder
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Danger
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
@@ -74,8 +74,8 @@ fun GameSettingsDialog(
                 AppIcon(game.icon, 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(game.label, style = MaterialTheme.typography.titleMedium, color = TextHigh, maxLines = 1)
-                    Text("On when this game opens", style = MaterialTheme.typography.labelSmall, color = TextLow)
+                    Text(game.label, style = GameDeckTheme.type.titleMedium, color = TextHigh, maxLines = 1)
+                    Text("On when this game opens", style = GameDeckTheme.type.labelSmall, color = TextLow)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -95,14 +95,14 @@ fun GameSettingsDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "App info",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = GameDeckTheme.type.labelLarge,
                     color = TextMid,
                     modifier = Modifier.clickable(onClick = onAppInfo).padding(8.dp)
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
                     "Remove from lobby",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = GameDeckTheme.type.labelLarge,
                     color = Danger,
                     modifier = Modifier.clickable(onClick = onRemove).padding(8.dp)
                 )
