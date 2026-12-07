@@ -49,9 +49,6 @@ object FpsMath {
         val low = if (worst > 0) (1e9 / worst).toFloat() else 0f
         return FpsReading(fps.coerceIn(0f, 240f), low.coerceIn(0f, 240f))
     }
-
-    /** Layer names contain spaces, brackets and '#', so they must be shell quoted. */
-    fun quote(layer: String): String = "'" + layer.replace("'", "'\\''") + "'"
 }
 
 /** Reads the real frame rate of the game in front. Needs Shizuku; returns null without it. */
@@ -67,11 +64,11 @@ class FpsMeter {
             layer = null
         }
         if (layer == null || misses >= 3) {
-            layer = Shell.run("dumpsys SurfaceFlinger --list")?.let { FpsMath.pickLayer(it, forPackage) }
+            layer = Shell.listSurfaceFlingerLayers()?.let { FpsMath.pickLayer(it, forPackage) }
             misses = 0
         }
         val target = layer ?: return null
-        val output = Shell.run("dumpsys SurfaceFlinger --latency " + FpsMath.quote(target)) ?: return null
+        val output = Shell.getSurfaceFlingerLatency(target) ?: return null
         val reading = FpsMath.parseLatency(output, System.nanoTime())
         if (reading == null) misses++ else misses = 0
         return reading
