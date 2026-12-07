@@ -147,7 +147,7 @@ fun LobbyScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ChevronButton("Start game", onClick = { actions.onStart(game.packageName) })
                             Spacer(Modifier.width(10.dp))
-                            SquareGlyphButton(Glyph.Chevron, onClick = { actions.onGameSettings(game) })
+                            SquareGlyphButton(Glyph.Chevron, "${game.label} settings", onClick = { actions.onGameSettings(game) })
                         }
                     }
                 }

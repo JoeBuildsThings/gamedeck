@@ -3,7 +3,6 @@ package com.joebuildsthings.gamedeck.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.joebuildsthings.gamedeck.core.state.DetectionStatus
 import com.joebuildsthings.gamedeck.shell.ShellState
@@ -37,6 +37,7 @@ import com.joebuildsthings.gamedeck.ui.components.Panel
 import com.joebuildsthings.gamedeck.ui.components.SectionLabel
 import com.joebuildsthings.gamedeck.ui.components.SegmentedControl
 import com.joebuildsthings.gamedeck.ui.components.Text
+import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.BlueText
 import com.joebuildsthings.gamedeck.ui.theme.Carbon600
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
@@ -156,7 +157,7 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .toggleable(value = on, role = Role.Switch, onValueChange = { onToggle() })
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -167,11 +168,12 @@ private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit) {
             Modifier
                 .width(44.dp)
                 .height(24.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(rememberCutCorner(12.dp))
                 .background(track)
                 .padding(2.dp)
         ) {
-            Box(Modifier.offset(x = knob).size(20.dp).clip(CircleShape).background(Color.White))
+            // Read in the layout phase: the knob slides without recomposing the row.
+            Box(Modifier.offset { IntOffset(knob.roundToPx(), 0) }.size(20.dp).clip(rememberCutCorner(5.dp)).background(Color.White))
         }
     }
 }

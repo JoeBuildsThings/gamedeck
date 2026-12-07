@@ -1,19 +1,10 @@
 package com.joebuildsthings.gamedeck.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -26,10 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,20 +28,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.joebuildsthings.gamedeck.ui.theme.BlueText
 import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon600
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
@@ -60,31 +43,10 @@ import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
-import com.joebuildsthings.gamedeck.ui.theme.NumStyle
-import com.joebuildsthings.gamedeck.ui.theme.Ok
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
-import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
 import com.joebuildsthings.gamedeck.ui.theme.Warn
-
-/** The signature: a single cut on the top left corner. Every panel and control uses it. */
-class ChamferShape(private val cut: Dp = 12.dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val c = with(density) { cut.toPx() }.coerceAtMost(size.minDimension / 2f)
-        return Outline.Generic(Path().apply {
-            moveTo(c, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height)
-            lineTo(0f, size.height)
-            lineTo(0f, c)
-            close()
-        })
-    }
-}
-
-@Composable
-fun rememberChamfer(cut: Dp = 12.dp): Shape = remember(cut) { ChamferShape(cut) }
 
 @Composable
 fun Panel(
@@ -96,7 +58,7 @@ fun Panel(
 ) {
     Column(
         modifier = modifier
-            .clip(rememberChamfer(cut))
+            .clip(rememberCutCorner(cut))
             .background(color)
             .padding(contentPadding),
         content = content
@@ -113,50 +75,6 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** A value that rolls up when it changes. Size snaps so the layout never animates. */
-@Composable
-fun AnimatedValue(text: String, style: TextStyle, color: Color = TextHigh, modifier: Modifier = Modifier) {
-    AnimatedContent(
-        targetState = text,
-        transitionSpec = {
-            (slideInVertically(Motion.short()) { it / 2 } + fadeIn(Motion.short()))
-                .togetherWith(slideOutVertically(Motion.short()) { -it / 2 } + fadeOut(Motion.short()))
-                .using(SizeTransform(clip = true) { _, _ -> snap() })
-        },
-        modifier = modifier,
-        label = "value"
-    ) { value ->
-        Text(text = value, style = style, color = color, maxLines = 1)
-    }
-}
-
-@Composable
-fun Readout(
-    value: String,
-    unit: String,
-    label: String,
-    modifier: Modifier = Modifier,
-    valueStyle: TextStyle = NumStyle.Large,
-    valueColor: Color = TextHigh
-) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            AnimatedValue(value, valueStyle, valueColor)
-            if (unit.isNotEmpty()) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = unit,
-                    style = GameDeckTheme.type.labelMedium,
-                    color = TextMid,
-                    modifier = Modifier.padding(bottom = 3.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-        Text(text = label, style = GameDeckTheme.type.labelSmall, color = TextLow)
-    }
-}
-
 /** Equal segments; the selection marker slides between them in the draw phase only. */
 @Composable
 fun SegmentedControl(
@@ -171,7 +89,7 @@ fun SegmentedControl(
         modifier
             .fillMaxWidth()
             .height(height)
-            .clip(rememberChamfer(8.dp))
+            .clip(rememberCutCorner(8.dp))
             .background(Carbon700)
             .drawBehind {
                 val w = size.width / options.size
@@ -199,35 +117,6 @@ fun SegmentedControl(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PrimaryButton(
-    text: String,
-    filled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val container by animateColorAsState(
-        if (filled) com.joebuildsthings.gamedeck.ui.theme.BlueFill else Carbon700,
-        Motion.medium(),
-        label = "buttonColor"
-    )
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .clip(rememberChamfer(10.dp))
-            .background(container)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        AnimatedValue(
-            text = text,
-            style = GameDeckTheme.type.labelLarge,
-            color = if (filled) Color.White else TextHigh
-        )
     }
 }
 
@@ -270,12 +159,6 @@ fun Hairline(modifier: Modifier = Modifier) {
     )
 }
 
-@Composable
-fun StatusDot(on: Boolean, modifier: Modifier = Modifier) {
-    val color by animateColorAsState(if (on) Ok else TextLow, Motion.medium(), label = "dot")
-    Box(modifier.size(8.dp).clip(CircleShape).background(color))
-}
-
 /** Thermal headroom: 0 is cool, 1 is where the system starts throttling. */
 fun headroomColor(fraction: Float): Color = when {
     fraction >= 0.9f -> Danger
@@ -294,7 +177,7 @@ fun HeadroomBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Glyph { Reticle, Lock, Reset, Power, Collapse, Moon, Timer, Swap, Plus, Gear, Info, Chevron, Close, Check, Home, Grid, Bolt, Sun, History }
+enum class Glyph { Reticle, Power, Moon, Timer, Swap, Plus, Gear, Chevron, Close, Check, Home, Grid, Bolt, Sun, History }
 
 /** Glyphs are drawn, not loaded: no vector resources, and filled shapes are built once per size. */
 @Composable
@@ -345,22 +228,9 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, shape: Path?) {
             line(0.05f, 0.5f, 0.28f, 0.5f)
             line(0.72f, 0.5f, 0.95f, 0.5f)
         }
-        Glyph.Lock -> {
-            drawRect(color, Offset(w * 0.2f, h * 0.45f), Size(w * 0.6f, h * 0.45f), style = s)
-            drawArc(color, 180f, 180f, false, Offset(w * 0.32f, h * 0.12f), Size(w * 0.36f, h * 0.66f), style = s)
-        }
-        Glyph.Reset -> {
-            drawArc(color, 40f, 290f, false, Offset(w * 0.14f, h * 0.14f), Size(w * 0.72f, h * 0.72f), style = s)
-            line(0.8f, 0.16f, 0.8f, 0.4f)
-            line(0.8f, 0.4f, 0.56f, 0.4f)
-        }
         Glyph.Power -> {
             drawArc(color, 300f, 300f, false, Offset(w * 0.14f, h * 0.18f), Size(w * 0.72f, h * 0.72f), style = s)
             line(0.5f, 0.08f, 0.5f, 0.48f)
-        }
-        Glyph.Collapse -> {
-            line(0.62f, 0.2f, 0.32f, 0.5f)
-            line(0.32f, 0.5f, 0.62f, 0.8f)
         }
         Glyph.Moon, Glyph.Bolt -> if (shape != null) drawPath(shape, color, style = s)
         Glyph.Timer -> {
@@ -393,11 +263,6 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, shape: Path?) {
                     StrokeCap.Round
                 )
             }
-        }
-        Glyph.Info -> {
-            drawCircle(color, radius = w * 0.4f, style = s)
-            line(0.5f, 0.45f, 0.5f, 0.72f)
-            drawCircle(color, radius = stroke * 0.7f, center = Offset(w * 0.5f, h * 0.3f))
         }
         Glyph.Chevron -> {
             line(0.38f, 0.2f, 0.68f, 0.5f)
@@ -443,29 +308,5 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, shape: Path?) {
             line(0.5f, 0.52f, 0.66f, 0.62f)
             line(0.12f, 0.2f, 0.16f, 0.4f)
         }
-    }
-}
-
-@Composable
-fun ToolButton(
-    glyph: Glyph,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = BlueText
-) {
-    val container by animateColorAsState(if (active) BlueTint else Carbon700, Motion.short(), label = "tool")
-    Column(
-        modifier
-            .clip(rememberChamfer(8.dp))
-            .background(container)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        GlyphIcon(glyph, if (active) tint else TextHigh)
-        Text(label, style = GameDeckTheme.type.labelSmall, color = if (active) TextHigh else TextMid)
     }
 }

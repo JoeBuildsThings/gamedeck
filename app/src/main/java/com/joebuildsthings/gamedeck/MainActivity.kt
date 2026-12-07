@@ -403,8 +403,8 @@ private fun GameDeckApp(host: MainActivity) {
                 modifier = Modifier.align(Alignment.Center)
             )
             Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SquareGlyphButton(Glyph.History, onClick = { showSessions = true }, size = 42.dp)
-                SquareGlyphButton(Glyph.Bolt, onClick = host::setupShizuku, size = 42.dp, lit = if (shell == ShellState.Ready) 1f else 0.2f)
+                SquareGlyphButton(Glyph.History, "Session history", onClick = { showSessions = true }, size = 42.dp)
+                SquareGlyphButton(Glyph.Bolt, "Set up Shizuku", onClick = host::setupShizuku, size = 42.dp, lit = if (shell == ShellState.Ready) 1f else 0.2f)
             }
         }
     }
@@ -495,9 +495,9 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
             )
         }
         Spacer(Modifier.width(12.dp))
-        SquareGlyphButton(Glyph.Plus, onClick = onAdd, size = 40.dp)
+        SquareGlyphButton(Glyph.Plus, "Add games", onClick = onAdd, size = 40.dp)
         Spacer(Modifier.width(8.dp))
-        SquareGlyphButton(Glyph.Gear, onClick = onToolbox, size = 40.dp)
+        SquareGlyphButton(Glyph.Gear, "Toolbox", onClick = onToolbox, size = 40.dp)
     }
 }
 

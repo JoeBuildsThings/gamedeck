@@ -105,7 +105,7 @@ fun SessionsDialog(onDismiss: () -> Unit) {
 @Composable
 private fun Detail(r: SessionRecord, modifier: Modifier) {
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(r.label, style = GameDeckTheme.type.titleMedium, color = TextHigh)
+        Text(r.label, style = GameDeckTheme.type.titleMedium, color = TextHigh, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Stat(PlayTime.format(r.durationMs), "Played")
             Stat("%.1f°".format(Locale.US, r.avgTempC), "Avg temp")

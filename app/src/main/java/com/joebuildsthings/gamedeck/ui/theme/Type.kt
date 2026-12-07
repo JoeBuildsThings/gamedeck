@@ -31,7 +31,6 @@ data class GameDeckType(
 )
 
 object NumStyle {
-    val Large = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 30.sp, lineHeight = 34.sp)
     val Medium = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 20.sp, lineHeight = 24.sp)
     val Small = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp)
 }
