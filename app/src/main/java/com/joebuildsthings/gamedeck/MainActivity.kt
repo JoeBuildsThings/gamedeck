@@ -32,10 +32,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -52,9 +48,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -73,6 +72,7 @@ import com.joebuildsthings.gamedeck.core.games.GameLibrary
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
+import com.joebuildsthings.gamedeck.core.state.DetectionStatus
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
@@ -89,6 +89,8 @@ import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.components.AngledTabs
 import com.joebuildsthings.gamedeck.ui.components.Glyph
 import com.joebuildsthings.gamedeck.ui.components.SquareGlyphButton
+import com.joebuildsthings.gamedeck.ui.components.Text
+import com.joebuildsthings.gamedeck.ui.components.glowBorder
 import com.joebuildsthings.gamedeck.ui.components.mechaBackdrop
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Barlow
@@ -99,6 +101,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
 import com.joebuildsthings.gamedeck.ui.theme.Ok
+import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
@@ -188,7 +191,9 @@ class MainActivity : ComponentActivity() {
         if (ready && !GameDeckPrefs.isAutoDetectUserOff(this) && !GameDeckState.autoDetect.value) {
             GameDeckState.setAutoDetect(this, true)
         }
-        if (ready && GameDeckState.autoDetect.value) commandService(OverlayService.ACTION_START_AUTO, null)
+        if (ready && GameDeckState.autoDetect.value && !GameDeckState.serviceRunning.value) {
+            commandService(OverlayService.ACTION_START_AUTO, null)
+        }
     }
 
     fun commandService(action: String, pkg: String?) {
@@ -310,19 +315,22 @@ private fun GameDeckApp(host: MainActivity) {
                     TelemetryRepository.sample(context)
                 } catch (c: CancellationException) {
                     throw c
-                } catch (ignored: Throwable) {
-                    // keep last snapshot
+                } catch (e: Exception) {
+                    // The last snapshot stays on screen; the next tick tries again.
+                    Log.w("GameDeck", "Lobby stats sample failed", e)
                 }
                 delay(3000L)
             }
         }
     }
 
-    val toolbox = remember(resumeTick, autoDetect, handleLeft, serviceRunning, detection, shell) {
+    // Access checks are Binder calls; they run on resume and on real state changes only, never
+    // on the once a second detection updates, which are merged in afterwards.
+    val access = remember(resumeTick, autoDetect, handleLeft, serviceRunning, shell) {
         ToolboxState(
             autoSidebar = autoDetect,
             serviceRunning = serviceRunning,
-            detection = detection,
+            detection = DetectionStatus(),
             overlayAllowed = Settings.canDrawOverlays(context),
             usageAllowed = UsageAccess.isGranted(context),
             focusAllowed = FocusMode.hasAccess(context),
@@ -334,6 +342,7 @@ private fun GameDeckApp(host: MainActivity) {
             version = BuildConfig.VERSION_NAME
         )
     }
+    val toolbox = access.copy(detection = detection)
     val detectionReady = autoDetect && toolbox.overlayAllowed && toolbox.usageAllowed
 
     Column(
@@ -466,7 +475,7 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
         if (!detectionReady) {
             Text(
                 "Turn on game detection",
-                style = MaterialTheme.typography.labelMedium,
+                style = GameDeckTheme.type.labelMedium,
                 color = Warn,
                 modifier = Modifier
                     .clip(rememberCutCorner(6.dp))
@@ -477,7 +486,7 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
         } else {
             Text(
                 "Game detection on",
-                style = MaterialTheme.typography.labelMedium,
+                style = GameDeckTheme.type.labelMedium,
                 color = TextHigh,
                 modifier = Modifier
                     .clip(rememberCutCorner(6.dp))
@@ -492,6 +501,7 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
     }
 }
 
+/** Shown on the launch after a crash, with the report ready to copy. Styled like the other dialogs. */
 @Composable
 private fun CrashDialog() {
     val clipboard = LocalClipboardManager.current
@@ -499,11 +509,18 @@ private fun CrashDialog() {
     var copied by remember(crashText) { mutableStateOf(false) }
     val text = crashText ?: return
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = { },
-        containerColor = Carbon800,
-        title = { Text("Crash report", style = MaterialTheme.typography.titleMedium, color = TextHigh) },
-        text = {
+    Dialog(onDismissRequest = { }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = rememberCutCorner(18.dp)
+        Column(
+            Modifier
+                .fillMaxWidth(0.7f)
+                .glowBorder(Signature, shape, glow = 12.dp, intensity = 0.7f)
+                .clip(shape)
+                .background(Carbon800)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Crash report", style = GameDeckTheme.type.titleMedium, color = TextHigh)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -511,22 +528,28 @@ private fun CrashDialog() {
                     .verticalScroll(rememberScrollState())
             ) {
                 SelectionContainer {
-                    Text(text, style = NumStyle.Small, color = TextLow)
+                    Text(text, style = GameDeckTheme.type.labelSmall.copy(fontFamily = FontFamily.Monospace), color = TextLow)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                clipboard.setText(AnnotatedString(text))
-                copied = true
-            }) {
-                Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelLarge, color = BlueText)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { CrashLog.clear(context) }) {
-                Text("Clear", style = MaterialTheme.typography.labelLarge, color = TextMid)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    "Clear",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = TextMid,
+                    modifier = Modifier.clickable { CrashLog.clear(context) }.padding(12.dp)
+                )
+                Text(
+                    if (copied) "Copied" else "Copy",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = BlueText,
+                    modifier = Modifier
+                        .clickable {
+                            clipboard.setText(AnnotatedString(text))
+                            copied = true
+                        }
+                        .padding(12.dp)
+                )
             }
         }
-    )
+    }
 }

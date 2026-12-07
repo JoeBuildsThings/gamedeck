@@ -50,12 +50,12 @@ class ForegroundTracker(context: Context) {
         return current
     }
 
-    private fun fallback(manager: UsageStatsManager, end: Long): String? = runCatching {
+    /** Without usage access these queries return nothing rather than throwing. */
+    private fun fallback(manager: UsageStatsManager, end: Long): String? =
         manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - BOOTSTRAP_MS, end)
             .filter { it.lastTimeUsed > 0 }
             .maxByOrNull { it.lastTimeUsed }
             ?.packageName
-    }.getOrNull()
 
     private companion object {
         const val BOOTSTRAP_MS = 60_000L
@@ -70,10 +70,8 @@ object PlayTime {
     fun lastWeek(context: Context, nowMs: Long = System.currentTimeMillis()): Map<String, Long> {
         if (!UsageAccess.isGranted(context)) return emptyMap()
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: return emptyMap()
-        return runCatching {
-            usm.queryAndAggregateUsageStats(nowMs - WEEK_MS, nowMs)
-                .mapValues { it.value.totalTimeInForeground }
-        }.getOrDefault(emptyMap())
+        return usm.queryAndAggregateUsageStats(nowMs - WEEK_MS, nowMs)
+            .mapValues { it.value.totalTimeInForeground }
     }
 
     /** "2h 14m", "35m", "Under 1m". Pure, unit tested. */

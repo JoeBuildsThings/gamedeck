@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import com.joebuildsthings.gamedeck.core.state.GameSession
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
@@ -15,7 +16,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 data class AppEntry(
     val label: String,
@@ -27,12 +27,14 @@ data class AppEntry(
 /**
  * The lobby's games: apps that declare the game category, plus apps the user added,
  * minus games the user removed. Visibility comes from the launcher <queries> entry,
- * so QUERY_ALL_PACKAGES is not needed. Icons are cached per package version, so returning
- * to the app does not decode every icon again.
+ * so QUERY_ALL_PACKAGES is not needed. Lobby icons are decoded small and kept in a bounded
+ * cache per package version, so returning to the app does not decode every icon again.
  */
 object GameLibrary {
 
-    private const val ICON_PX = 144
+    /** Lobby icons draw at 46dp; 96px stays sharp up to xhdpi at a quarter of 192px memory. */
+    private const val ICON_PX = 96
+    private const val CACHE_ENTRIES = 32
 
     private val _games = MutableStateFlow<List<AppEntry>>(emptyList())
     val games: StateFlow<List<AppEntry>> = _games.asStateFlow()
@@ -40,8 +42,12 @@ object GameLibrary {
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    /** Bumped on every add or remove so the detection service reloads membership at once. */
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
     private class Cached(val version: Long, val entry: AppEntry)
-    private val cache = ConcurrentHashMap<String, Cached>()
+    private val cache = LruCache<String, Cached>(CACHE_ENTRIES)
 
     /** Pure merge rule, unit tested. */
     fun merge(detected: Set<String>, added: Set<String>, hidden: Set<String>): Set<String> =
@@ -52,7 +58,7 @@ object GameLibrary {
             val all = launchable(context)
             val members = membersOf(context, all)
             all.filter { it.activityInfo.packageName in members }
-                .map { entryFor(context, it) }
+                .map { cachedEntryFor(context, it) }
                 .sortedBy { it.label.lowercase() }
         }
         _games.value = list
@@ -64,12 +70,15 @@ object GameLibrary {
         membersOf(context, launchable(context))
     }
 
-    /** Every launchable app not already in the lobby, games first, for the add picker. */
+    /**
+     * Every launchable app not already in the lobby, games first, for the add picker.
+     * These icons are not cached: the picker is short lived and the list can be long.
+     */
     suspend fun addable(context: Context): List<AppEntry> = withContext(Dispatchers.IO) {
         val all = launchable(context)
         val members = membersOf(context, all)
         all.filter { it.activityInfo.packageName !in members }
-            .map { entryFor(context, it) }
+            .map { entryFor(context, it.activityInfo.applicationInfo) }
             .sortedWith(compareByDescending<AppEntry> { it.isGame }.thenBy { it.label.lowercase() })
     }
 
@@ -77,6 +86,7 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) + packages
         val hidden = GameDeckPrefs.hiddenPackages(context) - packages.toSet()
         GameDeckPrefs.saveLibrary(context, added, hidden)
+        _revision.value++
         refresh(context)
     }
 
@@ -84,18 +94,32 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) - packageName
         val hidden = GameDeckPrefs.hiddenPackages(context) + packageName
         GameDeckPrefs.saveLibrary(context, added, hidden)
+        _revision.value++
         refresh(context)
+    }
+
+    /**
+     * Drops every decoded icon while no screen shows them. The lobby refreshes on resume,
+     * and a running session keeps its own small icon.
+     */
+    fun trimMemory() {
+        cache.evictAll()
+        _games.value = _games.value.map { it.copy(icon = null) }
     }
 
     suspend fun session(context: Context, packageName: String, nowMs: Long): GameSession =
         withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            val info = runCatching { pm.getApplicationInfo(packageName, 0) }.getOrNull()
+            val info = try {
+                pm.getApplicationInfo(packageName, 0)
+            } catch (_: PackageManager.NameNotFoundException) {
+                null
+            }
             GameSession(
                 packageName = packageName,
                 label = info?.let { pm.getApplicationLabel(it).toString() } ?: packageName,
-                icon = cache[packageName]?.entry?.icon
-                    ?: info?.let { runCatching { pm.getApplicationIcon(it).toBitmap(96, 96) }.getOrNull() },
+                icon = cache.get(packageName)?.entry?.icon
+                    ?: info?.let { pm.getApplicationIcon(it).toBitmap(ICON_PX, ICON_PX) },
                 startedAtMs = nowMs
             )
         }
@@ -122,18 +146,24 @@ object GameLibrary {
             .distinctBy { it.activityInfo.packageName }
     }
 
-    private fun entryFor(context: Context, info: ResolveInfo): AppEntry {
-        val pm = context.packageManager
+    private fun cachedEntryFor(context: Context, info: ResolveInfo): AppEntry {
         val app = info.activityInfo.applicationInfo
-        val version = runCatching { pm.getPackageInfo(app.packageName, 0).lastUpdateTime }.getOrDefault(0L)
-        cache[app.packageName]?.let { if (it.version == version) return it.entry }
-        val entry = AppEntry(
+        val version = try {
+            context.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+        } catch (_: PackageManager.NameNotFoundException) {
+            0L
+        }
+        cache.get(app.packageName)?.let { if (it.version == version && it.entry.icon != null) return it.entry }
+        return entryFor(context, app).also { cache.put(app.packageName, Cached(version, it)) }
+    }
+
+    private fun entryFor(context: Context, app: ApplicationInfo): AppEntry {
+        val pm = context.packageManager
+        return AppEntry(
             label = pm.getApplicationLabel(app).toString().trim().ifEmpty { app.packageName },
             packageName = app.packageName,
-            icon = runCatching { pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX) }.getOrNull(),
+            icon = pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX),
             isGame = app.category == ApplicationInfo.CATEGORY_GAME
         )
-        cache[app.packageName] = Cached(version, entry)
-        return entry
     }
 }

@@ -30,6 +30,8 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.joebuildsthings.gamedeck.core.detect.ForegroundTracker
+import com.joebuildsthings.gamedeck.core.detect.GateChange
+import com.joebuildsthings.gamedeck.core.detect.SessionGate
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
@@ -37,6 +39,7 @@ import com.joebuildsthings.gamedeck.core.perf.Boost
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.core.perf.FpsMeter
 import com.joebuildsthings.gamedeck.core.perf.FpsReading
+import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
 import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
@@ -62,6 +65,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,9 +75,13 @@ import kotlinx.coroutines.withContext
  *
  * Auto mode: polls the foreground app once a second through usage access. When a lobby game
  * comes to the front, the edge handle appears and that game's saved profile is applied; when
- * anything else comes to the front, every change is undone and the session is saved.
- * Manual mode: shows the sidebar for one game launched from the lobby when usage access is
- * not granted.
+ * another app stays in front for a few seconds, every change is undone and the session is
+ * saved. Manual mode: shows the sidebar for one game launched from the lobby when usage access
+ * is not granted.
+ *
+ * While a game runs with the sidebar closed, the only window is [EdgeHandleView], a plain
+ * View. The Compose panel, its lifecycle owner and the privileged Shizuku process exist only
+ * while the sidebar is open, and telemetry drops to one cheap sample every five seconds.
  */
 class OverlayService : Service() {
 
@@ -84,8 +92,10 @@ class OverlayService : Service() {
         const val EXTRA_PACKAGE = "package"
         private const val TAG = "GameDeck"
         private const val DETECT_INTERVAL_MS = 1000L
+        private const val COLLAPSED_SAMPLE_MS = 5000L
         private const val LIBRARY_REFRESH_MS = 60_000L
         private const val FPS_HISTORY = 60
+        private const val HANDLE_HEIGHT_DP = 96
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -98,19 +108,20 @@ class OverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashGuard)
 
     private var detectJob: Job? = null
+    private var libraryJob: Job? = null
     private var sampleJob: Job? = null
     private var tracker: ForegroundTracker? = null
+    private val gate by lazy { SessionGate(packageName) }
     private var libraryPackages: Set<String> = emptySet()
     private var libraryLoadedAt = 0L
     private var autoMode = false
     private var screenOn = true
-    /** A game the user closed the sidebar for; ignored until another app comes to the front. */
-    private var dismissedPackage: String? = null
 
     private var windowManager: WindowManager? = null
-    private var sidebarView: ComposeView? = null
-    private var sidebarParams: WindowManager.LayoutParams? = null
-    private var lifecycleOwner: OverlayLifecycleOwner? = null
+    private var handleView: EdgeHandleView? = null
+    private var handleParams: WindowManager.LayoutParams? = null
+    private var panelView: ComposeView? = null
+    private var panelOwner: OverlayLifecycleOwner? = null
     private var crosshairView: View? = null
 
     private val session = MutableStateFlow<GameSession?>(null)
@@ -141,6 +152,7 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         Recovery.restoreLocalSettings(this)
+        windowManager = getSystemService(WindowManager::class.java)
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -161,9 +173,9 @@ class OverlayService : Service() {
                     0
                 }
             )
-        } catch (t: Throwable) {
-            Log.e(TAG, "Could not enter the foreground.", t)
-            CrashLog.record(this, "OverlayService.startForeground", t)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Could not enter the foreground.", e)
+            CrashLog.record(this, "OverlayService.startForeground", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -188,13 +200,16 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         if (receiverRegistered) {
-            runCatching { unregisterReceiver(screenReceiver) }
+            unregisterReceiver(screenReceiver)
             receiverRegistered = false
         }
         mainHandler.removeCallbacksAndMessages(null)
+        // Normally shutdown() already ran; this covers the system stopping the service.
+        if (session.value != null) finishSession()
         restoreSystem()
         removeCrosshair()
-        removeSidebar()
+        removePanel()
+        removeHandle()
         scope.cancel()
         GameDeckState.setServiceRunning(false)
         super.onDestroy()
@@ -207,14 +222,21 @@ class OverlayService : Service() {
         if (detectJob?.isActive == true) return
         tracker = ForegroundTracker(this)
         GameDeckState.setDetection(DetectionStatus(watching = true))
+        // Membership reloads at once when games are added or removed in the lobby.
+        libraryJob = scope.launch {
+            GameLibrary.revision.collect {
+                libraryPackages = GameLibrary.libraryPackages(this@OverlayService)
+                libraryLoadedAt = SystemClock.elapsedRealtime()
+            }
+        }
         detectJob = scope.launch {
             while (isActive) {
                 try {
                     tick()
                 } catch (c: CancellationException) {
                     throw c
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Detection tick failed", t)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Detection tick failed", e)
                 }
                 delay(DETECT_INTERVAL_MS)
             }
@@ -228,6 +250,7 @@ class OverlayService : Service() {
             return
         }
         val now = SystemClock.elapsedRealtime()
+        // Catches newly installed games, which the lobby revision does not cover.
         if (now - libraryLoadedAt > LIBRARY_REFRESH_MS) {
             libraryPackages = GameLibrary.libraryPackages(this)
             libraryLoadedAt = now
@@ -235,14 +258,14 @@ class OverlayService : Service() {
         val front = withContext(Dispatchers.IO) { tracker?.poll() } ?: return
         val isGame = front in libraryPackages
         GameDeckState.setDetection(DetectionStatus(watching = true, frontPackage = front, frontIsGame = isGame))
-        if (front != dismissedPackage) dismissedPackage = null
-        val current = session.value?.packageName
-        when {
-            isGame && front != current && front != dismissedPackage -> {
-                if (current != null) endSession(keepService = true)
-                startSession(front)
+        when (val change = gate.onFront(front, isGame, session.value?.packageName)) {
+            is GateChange.Start -> startSession(change.packageName)
+            is GateChange.Switch -> {
+                endSession()
+                startSession(change.packageName)
             }
-            !isGame && current != null && front != packageName -> endSession(keepService = true)
+            GateChange.End -> endSession()
+            GateChange.None -> Unit
         }
     }
 
@@ -258,7 +281,7 @@ class OverlayService : Service() {
             recorder = SessionRecorder(game.packageName, game.label, started)
             fps.value = null
             fpsHistory.value = emptyList()
-            ensureSidebar()
+            showHandle()
             applyProfile(packageName)
             startSampling()
         }
@@ -272,35 +295,40 @@ class OverlayService : Service() {
         if (profile.boost) Boost.apply(this, packageName)
     }
 
-    private fun endSession(keepService: Boolean) {
-        val ended = session.value
+    /** Ends the current game: saves its report, undoes every change and removes the windows. */
+    private fun endSession() {
+        finishSession()
+        restoreSystem()
+        removeCrosshair()
+        removePanel()
+        removeHandle()
+        // Manual sessions own the service; once their game ends there is nothing left to watch.
+        if (!autoMode) shutdown()
+    }
+
+    /** Saves the session report. Runs outside the service's cancellation so it always lands. */
+    private fun finishSession() {
+        val ended = session.value ?: return
         val rec = recorder
         panelOpen.value = false
         session.value = null
         recorder = null
         stopSampling()
-        restoreSystem()
-        removeCrosshair()
-        removeSidebar()
-        if (ended != null && rec != null) {
-            scope.launch(NonCancellable) {
-                val record = rec.finish(System.currentTimeMillis())
-                if (record != null) {
-                    SessionStore.append(this@OverlayService, record)
-                    GameDeckPrefs.saveLastGame(this@OverlayService, record.packageName, SessionFormat.summary(record))
-                } else {
-                    GameDeckPrefs.saveLastGame(this@OverlayService, ended.packageName, GameDeckPrefs.lastSummary(this@OverlayService))
-                }
-                LastGameWidget.update(this@OverlayService)
+        if (rec == null) return
+        scope.launch(NonCancellable) {
+            val record = rec.finish(System.currentTimeMillis())
+            if (record != null && SessionStore.append(this@OverlayService, record)) {
+                GameDeckPrefs.saveLastGame(this@OverlayService, record.packageName, SessionFormat.summary(record))
+            } else {
+                GameDeckPrefs.saveLastGame(this@OverlayService, ended.packageName, GameDeckPrefs.lastSummary(this@OverlayService))
             }
+            LastGameWidget.update(this@OverlayService)
         }
-        // Manual sessions own the service; once their game ends there is nothing left to watch.
-        if (!autoMode) shutdown()
     }
 
     private fun exitForThisGame() {
-        dismissedPackage = session.value?.packageName
-        endSession(keepService = true)
+        session.value?.packageName?.let { gate.dismiss(it) }
+        endSession()
     }
 
     /**
@@ -313,46 +341,58 @@ class OverlayService : Service() {
         BrightnessLock.unlock(this)
         scope.launch(NonCancellable) {
             Boost.restore(this@OverlayService)
-            // The privileged process is only needed while a game is open.
-            if (session.value == null) Shell.unbind()
+            // The privileged process is only needed while the sidebar is open.
+            if (!panelOpen.value) Shell.unbind()
         }
     }
 
     private fun shutdown() {
         detectJob?.cancel()
         detectJob = null
-        session.value = null
-        stopSampling()
+        libraryJob?.cancel()
+        libraryJob = null
+        autoMode = false
+        if (session.value != null) finishSession()
         restoreSystem()
         removeCrosshair()
-        removeSidebar()
+        removePanel()
+        removeHandle()
         GameDeckState.setServiceRunning(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    /**
+     * Open sidebar: a full sample every second, with live FPS. Closed: battery, temperature
+     * and thermal status every five seconds for the session report, and no Shizuku calls.
+     * Re-runs at once whenever the sidebar opens or closes.
+     */
     private fun startSampling() {
         if (sampleJob?.isActive == true) return
         sampleJob = scope.launch {
-            while (isActive) {
-                try {
-                    sampleOnce()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Sample failed", t)
+            panelOpen.collectLatest { open ->
+                while (isActive) {
+                    try {
+                        sampleOnce(open)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Sample failed", e)
+                    }
+                    delay(if (open) GameDeckState.SAMPLE_MS else COLLAPSED_SAMPLE_MS)
                 }
-                delay(GameDeckState.SAMPLE_MS)
             }
         }
     }
 
-    private suspend fun sampleOnce() {
+    private suspend fun sampleOnce(open: Boolean) {
         val game = session.value ?: return
         val stats = TelemetryRepository.sample(this)
-        val reading = fpsMeter.sample(game.packageName)
-        fps.value = reading
-        if (reading != null) fpsHistory.value = (fpsHistory.value + reading.fps).takeLast(FPS_HISTORY)
+        val reading = if (open) fpsMeter.sample(game.packageName) else null
+        if (open) {
+            fps.value = reading
+            if (reading != null) fpsHistory.value = (fpsHistory.value + reading.fps).takeLast(FPS_HISTORY)
+        }
         recorder?.add(
             nowMs = System.currentTimeMillis(),
             tempC = stats.batteryTempC,
@@ -370,16 +410,64 @@ class OverlayService : Service() {
 
     // endregion
 
-    // region sidebar window
+    // region windows
 
-    private fun ensureSidebar() {
-        if (sidebarView != null) return
-        val wm = getSystemService(WindowManager::class.java) ?: return
-        windowManager = wm
-        val params = baseParams().also { applyCollapsed(it) }
+    private fun overlayParams(width: Int, height: Int) = WindowManager.LayoutParams(
+        width,
+        height,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
 
+    private val handleListener = object : EdgeHandleView.Listener {
+        override fun onOpen() = openPanel()
+
+        override fun onDrag(dy: Int) {
+            val params = handleParams ?: return
+            val view = handleView ?: return
+            params.y = clampHandleY(params.y + dy)
+            updateLayout(view, params)
+        }
+
+        override fun onDragEnd() {
+            handleParams?.let { GameDeckPrefs.saveHandleY(this@OverlayService, it.y) }
+        }
+    }
+
+    private fun showHandle() {
+        if (handleView != null) return
+        val wm = windowManager ?: return
+        val left = GameDeckState.handleLeft.value
+        val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or (if (left) Gravity.START else Gravity.END)
+            y = clampHandleY(GameDeckPrefs.handleY(this@OverlayService))
+        }
+        val view = EdgeHandleView(this, left, handleListener)
+        if (panelView != null) view.visibility = View.INVISIBLE
+        try {
+            wm.addView(view, params)
+            handleView = view
+            handleParams = params
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Edge handle addView failed", e)
+            CrashLog.record(this, "OverlayService.showHandle", e)
+        }
+    }
+
+    private fun removeHandle() {
+        handleView?.let { removeWindow(it) }
+        handleView = null
+        handleParams = null
+    }
+
+    /** Builds the Compose panel on demand; it is torn down again in [removePanel]. */
+    private fun openPanel() {
+        if (panelView != null || session.value == null) return
+        val wm = windowManager ?: return
         val owner = OverlayLifecycleOwner()
-        lifecycleOwner = owner
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setViewTreeLifecycleOwner(owner)
@@ -389,118 +477,96 @@ class OverlayService : Service() {
                 GameDeckTheme {
                     val current by session.collectAsState()
                     val open by panelOpen.collectAsState()
-                    val left by GameDeckState.handleLeft.collectAsState()
                     val reading by fps.collectAsState()
                     val history by fpsHistory.collectAsState()
-                    GameSidebar(current, open, left, reading, history, sidebarActions)
+                    GameSidebar(current, open, reading, history, sidebarActions)
                 }
             }
         }
         owner.start()
-        runCatching {
-            wm.addView(view, params)
-            sidebarView = view
-            sidebarParams = params
-        }.onFailure { err ->
-            Log.e(TAG, "Sidebar addView failed", err)
-            CrashLog.record(this, "OverlayService.ensureSidebar", err)
+        try {
+            wm.addView(view, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT))
+            panelView = view
+            panelOwner = owner
+            handleView?.visibility = View.INVISIBLE
+            panelOpen.value = true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Sidebar addView failed", e)
+            CrashLog.record(this, "OverlayService.openPanel", e)
             owner.destroy()
-            lifecycleOwner = null
         }
     }
 
+    /** Called once the slide out animation has finished. */
+    private fun removePanel() {
+        panelOpen.value = false
+        panelView?.let { removeWindow(it) }
+        panelView = null
+        panelOwner?.destroy()
+        panelOwner = null
+        handleView?.visibility = View.VISIBLE
+        // FPS is read only while the panel is open; Boost settings persist without the process.
+        scope.launch { Shell.unbind() }
+    }
+
     private val sidebarActions = SidebarActions(
-        onOpen = ::openPanel,
         onClose = { panelOpen.value = false },
-        onPanelHidden = ::collapseWindow,
-        onDragHandle = ::moveHandle,
-        onDragHandleEnd = { sidebarParams?.let { GameDeckPrefs.saveHandleY(this, it.y) } },
+        // Tearing the window down disposes this composition; never do that inside Compose's
+        // own effect or click dispatch. Post it to the next main loop turn instead.
+        onPanelHidden = { mainHandler.post { removePanel() } },
         onToggleFocus = ::toggleFocus,
         onToggleBoost = ::toggleBoost,
         onToggleBrightness = ::toggleBrightness,
         onToggleCrosshair = ::toggleCrosshair,
         onSwapSide = {
             GameDeckState.setHandleLeft(this, !GameDeckState.handleLeft.value)
+            // Rebuild the handle on the new edge.
+            removeHandle()
+            showHandle()
             panelOpen.value = false
         },
-        // Tearing the window down disposes this composition; never do that inside Compose's
-        // own click dispatch. Post it to the next main loop turn instead.
         onExit = { mainHandler.post { exitForThisGame() } }
     )
-
-    private fun baseParams() = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-    }
-
-    private fun applyCollapsed(params: WindowManager.LayoutParams) {
-        val left = GameDeckState.handleLeft.value
-        params.width = WindowManager.LayoutParams.WRAP_CONTENT
-        params.height = WindowManager.LayoutParams.WRAP_CONTENT
-        params.gravity = Gravity.TOP or (if (left) Gravity.START else Gravity.END)
-        params.x = 0
-        params.y = clampHandleY(GameDeckPrefs.handleY(this))
-    }
-
-    private fun openPanel() {
-        val params = sidebarParams ?: return
-        val view = sidebarView ?: return
-        params.width = WindowManager.LayoutParams.MATCH_PARENT
-        params.height = WindowManager.LayoutParams.MATCH_PARENT
-        params.gravity = Gravity.TOP or Gravity.START
-        params.x = 0
-        params.y = 0
-        runCatching { windowManager?.updateViewLayout(view, params) }
-        panelOpen.value = true
-    }
-
-    private fun collapseWindow() {
-        val params = sidebarParams ?: return
-        val view = sidebarView ?: return
-        applyCollapsed(params)
-        runCatching { windowManager?.updateViewLayout(view, params) }
-    }
-
-    private fun moveHandle(dy: Float) {
-        val params = sidebarParams ?: return
-        val view = sidebarView ?: return
-        if (panelOpen.value) return
-        params.y = clampHandleY(params.y + dy.toInt())
-        runCatching { windowManager?.updateViewLayout(view, params) }
-    }
 
     private fun clampHandleY(y: Int): Int {
         val height = windowManager?.currentWindowMetrics?.bounds?.height()
             ?: resources.displayMetrics.heightPixels
-        val handle = (96 * resources.displayMetrics.density).toInt()
+        val handle = (HANDLE_HEIGHT_DP * resources.displayMetrics.density).toInt()
         return TelemetryMath.clampCoordinate(y, height, handle)
     }
 
-    private fun removeSidebar() {
-        sidebarView?.let { view -> runCatching { windowManager?.removeView(view) } }
-        sidebarView = null
-        sidebarParams = null
-        lifecycleOwner?.destroy()
-        lifecycleOwner = null
+    private fun updateLayout(view: View, params: WindowManager.LayoutParams) {
+        try {
+            windowManager?.updateViewLayout(view, params)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Window was already removed", e)
+        }
+    }
+
+    private fun removeWindow(view: View) {
+        try {
+            windowManager?.removeView(view)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Window was already removed", e)
+        }
     }
 
     // endregion
 
     // region tools
 
-    private fun updateProfile(change: (com.joebuildsthings.gamedeck.core.profiles.GameProfile) -> com.joebuildsthings.gamedeck.core.profiles.GameProfile) {
+    private fun updateProfile(change: (GameProfile) -> GameProfile) {
         val pkg = session.value?.packageName ?: return
         GameProfiles.update(this, pkg, change)
     }
 
     /** Overlay apps may start activities from the background, so settings open directly. */
     private fun openFromOverlay(intent: Intent) {
-        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not open ${intent.action}", e)
+        }
         panelOpen.value = false
     }
 
@@ -554,7 +620,7 @@ class OverlayService : Service() {
 
     private fun showCrosshair() {
         if (crosshairView != null) return
-        val wm = windowManager ?: getSystemService(WindowManager::class.java) ?: return
+        val wm = windowManager ?: return
         val sizePx = (28 * resources.displayMetrics.density).toInt()
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -570,34 +636,13 @@ class OverlayService : Service() {
             // exactly where players tap, so keep its window at or under the system limit.
             alpha = TelemetryMath.passThroughAlpha(maxObscuringOpacity())
         }
-        val reticle = object : View(this) {
-            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(53, 208, 255)
-                strokeWidth = 3.5f
-                style = android.graphics.Paint.Style.STROKE
-            }
-            private val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
-                style = android.graphics.Paint.Style.FILL
-            }
-
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                super.onDraw(canvas)
-                val cx = width / 2f
-                val cy = height / 2f
-                val gap = 5f
-                val len = 11f
-                canvas.drawLine(cx - len, cy, cx - gap, cy, paint)
-                canvas.drawLine(cx + gap, cy, cx + len, cy, paint)
-                canvas.drawLine(cx, cy - len, cx, cy - gap, paint)
-                canvas.drawLine(cx, cy + gap, cx, cy + len, paint)
-                canvas.drawCircle(cx, cy, 2.2f, dotPaint)
-            }
-        }
-        runCatching {
+        val reticle = ReticleView(this)
+        try {
             wm.addView(reticle, params)
             crosshairView = reticle
             GameDeckState.setCrosshair(true)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Reticle addView failed", e)
         }
     }
 
@@ -609,7 +654,7 @@ class OverlayService : Service() {
         }
 
     private fun removeCrosshair() {
-        crosshairView?.let { view -> runCatching { (windowManager ?: getSystemService(WindowManager::class.java))?.removeView(view) } }
+        crosshairView?.let { removeWindow(it) }
         crosshairView = null
         GameDeckState.setCrosshair(false)
     }

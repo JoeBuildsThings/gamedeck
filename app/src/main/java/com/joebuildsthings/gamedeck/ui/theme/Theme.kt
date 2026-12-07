@@ -1,29 +1,24 @@
 package com.joebuildsthings.gamedeck.ui.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 
-private val CarbonScheme = darkColorScheme(
-    primary = BlueFill,
-    onPrimary = Color.White,
-    secondary = BlueText,
-    background = Carbon900,
-    onBackground = TextHigh,
-    surface = Carbon800,
-    onSurface = TextHigh,
-    surfaceVariant = Carbon700,
-    onSurfaceVariant = TextMid,
-    outline = Carbon600,
-    error = Danger
-)
+private val LocalGameDeckType = staticCompositionLocalOf { GameDeckType() }
 
+/**
+ * GameDeck's whole theme: one dark palette (top level tokens in Color.kt) and one type scale,
+ * provided through a single CompositionLocal. No Material dependency.
+ */
 @Composable
 fun GameDeckTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = CarbonScheme,
-        typography = GameDeckTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalGameDeckType provides GameDeckType(), content = content)
+}
+
+object GameDeckTheme {
+    val type: GameDeckType
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalGameDeckType.current
 }

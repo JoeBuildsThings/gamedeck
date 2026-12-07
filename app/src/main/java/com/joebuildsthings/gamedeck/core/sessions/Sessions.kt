@@ -1,11 +1,19 @@
 package com.joebuildsthings.gamedeck.core.sessions
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** One finished play session. */
 data class SessionRecord(
@@ -21,9 +29,21 @@ data class SessionRecord(
     val avgFps: Float?,
     val lowFps: Float?,
     /** Battery temperature every 15 seconds, for the chart. */
-    val temps: List<Float>
+    val temps: List<Float>,
+    /**
+     * Share of the session with live FPS readings, 0 to 1. FPS is read only while the
+     * sidebar is open, so averages over a small share would misrepresent the session.
+     */
+    val fpsCoverage: Float = 1f
 ) {
     val durationMs: Long get() = endMs - startMs
+
+    /** Average FPS, only when enough of the session was measured to stand for it. */
+    val reportedAvgFps: Float? get() = avgFps?.takeIf { fpsCoverage >= MIN_FPS_COVERAGE }
+
+    companion object {
+        const val MIN_FPS_COVERAGE = 0.25f
+    }
 
     /** Battery percent used per hour; null for sessions under a minute. */
     val drainPerHour: Float?
@@ -48,6 +68,7 @@ class SessionRecorder(
     private var batteryEnd = 0
     private var fpsSum = 0.0
     private var fpsCount = 0
+    private var fpsMs = 0L
     private var lowest: Float? = null
     private val temps = mutableListOf<Float>()
     private var nextTempAt = startMs
@@ -70,6 +91,7 @@ class SessionRecorder(
         if (fps != null && fps > 0f) {
             fpsSum += fps
             fpsCount++
+            fpsMs += elapsed
         }
         if (lowFps != null && lowFps > 0f) lowest = minOf(lowest ?: lowFps, lowFps)
     }
@@ -89,7 +111,8 @@ class SessionRecorder(
             batteryEnd = batteryEnd,
             avgFps = if (fpsCount > 0) (fpsSum / fpsCount).toFloat() else null,
             lowFps = lowest,
-            temps = temps.toList()
+            temps = temps.toList(),
+            fpsCoverage = (fpsMs.toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
         )
     }
 
@@ -100,26 +123,60 @@ class SessionRecorder(
     }
 }
 
-/** Sessions stored as JSON lines in private storage. Nothing leaves the device. */
+/**
+ * Sessions stored as JSON lines in private storage. Nothing leaves the device.
+ * Appends are serialized by a mutex and land through a synced temporary file and an atomic
+ * rename, so a crash mid write leaves the previous file intact. Unreadable lines are skipped
+ * on read and dropped on the next write.
+ */
 object SessionStore {
+    private const val TAG = "GameDeckSessions"
     private const val FILE = "sessions.jsonl"
-    private const val KEEP = 300
+    const val KEEP = 300
 
-    suspend fun append(context: Context, record: SessionRecord) = withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(context.filesDir, FILE)
-            val lines = if (file.exists()) file.readLines().filter { it.isNotBlank() } else emptyList()
-            val next = (lines + toJson(record).toString()).takeLast(KEEP)
-            file.writeText(next.joinToString("\n") + "\n")
+    private val mutex = Mutex()
+
+    suspend fun append(context: Context, record: SessionRecord): Boolean =
+        try {
+            append(context.filesDir, record)
+            true
+        } catch (e: IOException) {
+            Log.e(TAG, "Saving the session failed", e)
+            false
+        }
+
+    /** Newest first. */
+    suspend fun all(context: Context): List<SessionRecord> =
+        try {
+            all(context.filesDir)
+        } catch (e: IOException) {
+            Log.e(TAG, "Reading sessions failed", e)
+            emptyList()
+        }
+
+    internal suspend fun append(dir: File, record: SessionRecord) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val file = File(dir, FILE)
+            val kept = readLines(file).filter { fromJson(it) != null }
+            val next = (kept + toJson(record).toString()).takeLast(KEEP)
+            writeAtomically(file, next.joinToString(separator = "\n", postfix = "\n"))
         }
     }
 
-    /** Newest first. */
-    suspend fun all(context: Context): List<SessionRecord> = withContext(Dispatchers.IO) {
-        runCatching {
-            val file = File(context.filesDir, FILE)
-            if (!file.exists()) emptyList() else file.readLines().mapNotNull { fromJson(it) }.reversed()
-        }.getOrDefault(emptyList())
+    internal suspend fun all(dir: File): List<SessionRecord> = withContext(Dispatchers.IO) {
+        readLines(File(dir, FILE)).mapNotNull { fromJson(it) }.reversed()
+    }
+
+    private fun readLines(file: File): List<String> =
+        if (file.exists()) file.readLines().filter { it.isNotBlank() } else emptyList()
+
+    private fun writeAtomically(target: File, text: String) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     private fun toJson(r: SessionRecord): JSONObject = JSONObject().apply {
@@ -134,10 +191,12 @@ object SessionStore {
         put("b1", r.batteryEnd)
         r.avgFps?.let { put("fps", it.toDouble()) }
         r.lowFps?.let { put("low", it.toDouble()) }
+        put("fpsCov", r.fpsCoverage.toDouble())
         put("temps", JSONArray(r.temps.map { it.toDouble() }))
     }
 
-    private fun fromJson(line: String): SessionRecord? = runCatching {
+    /** Null for a line that is not a complete record, such as one cut short by a crash. */
+    internal fun fromJson(line: String): SessionRecord? = try {
         val o = JSONObject(line)
         val arr = o.optJSONArray("temps") ?: JSONArray()
         SessionRecord(
@@ -152,9 +211,13 @@ object SessionStore {
             batteryEnd = o.optInt("b1", 0),
             avgFps = if (o.has("fps")) o.getDouble("fps").toFloat() else null,
             lowFps = if (o.has("low")) o.getDouble("low").toFloat() else null,
-            temps = List(arr.length()) { arr.getDouble(it).toFloat() }
+            temps = List(arr.length()) { arr.getDouble(it).toFloat() },
+            // Records from before coverage was tracked were sampled the whole session.
+            fpsCoverage = o.optDouble("fpsCov", 1.0).toFloat()
         )
-    }.getOrNull()
+    } catch (_: JSONException) {
+        null
+    }
 }
 
 /** Short summaries shared by the lobby and the widget. Pure, unit tested. */

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -114,8 +115,8 @@ object TelemetryRepository {
         // Thermal status and headroom need no permission (API 29 and 30). Headroom returns NaN
         // when polled faster than once a second, so the last good value is kept.
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val status = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
-        val freshHeadroom = runCatching { pm.getThermalHeadroom(0) }.getOrNull()
+        val status = pm.currentThermalStatus
+        val freshHeadroom = pm.getThermalHeadroom(0)
         val headroom = freshHeadroom?.takeUnless { it.isNaN() } ?: _snapshot.value.thermalHeadroom
 
         val (clockPct, avgMhz) = readCpuFreqOrNull()
@@ -156,6 +157,11 @@ object TelemetryRepository {
     private fun readLongSysfs(path: String): Long? {
         val file = File(path)
         if (!file.canRead()) return null
-        return runCatching { file.readText().trim().toLong() }.getOrNull()
+        // Cores go offline between canRead() and the read; such a core is simply skipped.
+        return try {
+            file.readText().trim().toLongOrNull()
+        } catch (_: IOException) {
+            null
+        }
     }
 }

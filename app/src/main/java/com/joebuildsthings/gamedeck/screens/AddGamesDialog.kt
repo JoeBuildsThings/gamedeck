@@ -1,5 +1,6 @@
 package com.joebuildsthings.gamedeck.screens
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,8 +17,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,12 +39,14 @@ import com.joebuildsthings.gamedeck.ui.components.AppIcon
 import com.joebuildsthings.gamedeck.ui.components.ChevronButton
 import com.joebuildsthings.gamedeck.ui.components.Glyph
 import com.joebuildsthings.gamedeck.ui.components.GlyphIcon
+import com.joebuildsthings.gamedeck.ui.components.Text
 import com.joebuildsthings.gamedeck.ui.components.glowBorder
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
+import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Signature
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
@@ -60,7 +61,12 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
     val picked = remember { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
-        apps = runCatching { GameLibrary.addable(context) }.getOrDefault(emptyList())
+        apps = try {
+            GameLibrary.addable(context)
+        } catch (e: RuntimeException) {
+            Log.w("GameDeck", "Listing installed apps failed", e)
+            emptyList()
+        }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -76,7 +82,7 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Add games", style = MaterialTheme.typography.titleLarge, color = TextHigh, modifier = Modifier.weight(1f))
+                Text("Add games", style = GameDeckTheme.type.titleLarge, color = TextHigh, modifier = Modifier.weight(1f))
                 Box(
                     Modifier
                         .width(220.dp)
@@ -85,13 +91,13 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
                     if (query.isEmpty()) {
-                        Text("Search", style = MaterialTheme.typography.bodyMedium, color = TextLow)
+                        Text("Search", style = GameDeckTheme.type.bodyMedium, color = TextLow)
                     }
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextHigh),
+                        textStyle = GameDeckTheme.type.bodyMedium.copy(color = TextHigh),
                         cursorBrush = SolidColor(Cyan),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -101,8 +107,8 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
             val list = apps
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    list == null -> Text("Loading apps", style = MaterialTheme.typography.bodyMedium, color = TextMid)
-                    list.isEmpty() -> Text("Every app is already in the lobby", style = MaterialTheme.typography.bodyMedium, color = TextMid)
+                    list == null -> Text("Loading apps", style = GameDeckTheme.type.bodyMedium, color = TextMid)
+                    list.isEmpty() -> Text("Every app is already in the lobby", style = GameDeckTheme.type.bodyMedium, color = TextMid)
                     else -> {
                         val shown = if (query.isBlank()) list else list.filter { it.label.contains(query.trim(), ignoreCase = true) }
                         LazyVerticalGrid(
@@ -126,8 +132,8 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
                                     AppIcon(app.icon, 36.dp)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(app.label, style = MaterialTheme.typography.labelMedium, color = TextHigh, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (app.isGame) Text("Game", style = MaterialTheme.typography.labelSmall, color = Cyan)
+                                        Text(app.label, style = GameDeckTheme.type.labelMedium, color = TextHigh, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (app.isGame) Text("Game", style = GameDeckTheme.type.labelSmall, color = Cyan)
                                     }
                                     if (on) GlyphIcon(Glyph.Check, Cyan, size = 18.dp)
                                 }
@@ -140,7 +146,7 @@ fun AddGamesDialog(onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Cancel",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = GameDeckTheme.type.labelLarge,
                     color = TextMid,
                     modifier = Modifier.clickable(onClick = onDismiss).padding(12.dp)
                 )

@@ -9,13 +9,17 @@ data class FpsReading(val fps: Float, val lowFps: Float)
 object FpsMath {
     private const val PENDING = Long.MAX_VALUE
     private const val SECOND_NS = 1_000_000_000L
+    private val WHITESPACE = Regex("\\s+")
 
     /**
      * Picks the game's render layer from `dumpsys SurfaceFlinger --list`. Games draw into a
      * SurfaceView, so that layer wins; otherwise the newest layer for the package is used.
+     * The package must appear as a whole token, at the start of the line or after '[' or a
+     * space and followed by '/', so "com.game" never matches "com.game.lite" or "xcom.game".
      */
     fun pickLayer(list: String, packageName: String): String? {
-        val lines = list.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && it.contains(packageName) }.toList()
+        val token = Regex("(^|[\\[\\s])" + Regex.escape(packageName) + "/")
+        val lines = list.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && token.containsMatchIn(it) }.toList()
         if (lines.isEmpty()) return null
         return lines.lastOrNull { it.startsWith("SurfaceView") && !it.contains("Background") }
             ?: lines.lastOrNull { !it.contains("Background") && !it.contains("Splash") }
@@ -25,28 +29,37 @@ object FpsMath {
     /**
      * Parses `dumpsys SurfaceFlinger --latency <layer>`: a refresh period line, then one line
      * per frame with desired present, actual present and frame ready times in nanoseconds.
-     * FPS counts frames presented in the last second; the low is the worst 1% of frame times.
+     *
+     * FPS counts the frames presented in the second before [nowNs] (both CLOCK_MONOTONIC),
+     * so a game that freezes decays to 0 at once instead of repeating its last rate. Without
+     * [nowNs] the second ends at the newest frame. When the history buffer is shorter than a
+     * second (very high frame rates), the rate comes from the frames it does hold.
+     * The low is the worst 1% of frame times.
      */
     fun parseLatency(output: String, nowNs: Long? = null): FpsReading? {
         val presents = output.lineSequence()
             .drop(1)
             .mapNotNull { line ->
-                val parts = line.trim().split(Regex("\\s+"))
+                val parts = line.trim().split(WHITESPACE)
                 if (parts.size < 3) null else parts[1].toLongOrNull()
             }
             .filter { it in 1 until PENDING }
             .toList()
             .sorted()
         if (presents.size < 3) return null
-        val last = presents.last()
-        if (nowNs != null && nowNs - last > 2 * SECOND_NS) return FpsReading(0f, 0f)
-        val window = presents.filter { it >= last - SECOND_NS }
-        val span = (window.last() - window.first()).coerceAtLeast(1L)
-        val fps = if (window.size >= 2) (window.size - 1) * 1e9f / span else 0f
+        val end = nowNs ?: presents.last()
+        val start = end - SECOND_NS
+        val window = presents.filter { it > start && it <= end }
+        val fps = when {
+            window.isEmpty() -> 0f
+            presents.first() > start && window.size >= 2 ->
+                (window.size - 1) * 1e9f / (window.last() - window.first()).coerceAtLeast(1L)
+            else -> window.size.toFloat()
+        }
         val intervals = presents.zipWithNext { a, b -> b - a }.filter { it > 0 }.sortedDescending()
         val worstCount = (intervals.size / 100).coerceAtLeast(1)
         val worst = intervals.take(worstCount).average()
-        val low = if (worst > 0) (1e9 / worst).toFloat() else 0f
+        val low = if (fps > 0f && worst > 0) (1e9 / worst).toFloat() else 0f
         return FpsReading(fps.coerceIn(0f, 240f), low.coerceIn(0f, 240f))
     }
 }
@@ -63,14 +76,21 @@ class FpsMeter {
             packageName = forPackage
             layer = null
         }
-        if (layer == null || misses >= 3) {
+        // A recreated SurfaceView gets a new layer name; the old one reads empty or frozen.
+        if (layer == null || misses >= MAX_MISSES) {
             layer = Shell.listSurfaceFlingerLayers()?.let { FpsMath.pickLayer(it, forPackage) }
             misses = 0
         }
         val target = layer ?: return null
+        // Taken before the call: every frame up to this instant is in the reply.
+        val nowNs = System.nanoTime()
         val output = Shell.getSurfaceFlingerLatency(target) ?: return null
-        val reading = FpsMath.parseLatency(output, System.nanoTime())
-        if (reading == null) misses++ else misses = 0
+        val reading = FpsMath.parseLatency(output, nowNs)
+        if (reading == null || reading.fps == 0f) misses++ else misses = 0
         return reading
+    }
+
+    private companion object {
+        const val MAX_MISSES = 3
     }
 }
