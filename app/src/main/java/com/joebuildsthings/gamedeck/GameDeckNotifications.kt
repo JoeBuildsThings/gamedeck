@@ -86,6 +86,7 @@ object GameDeckNotifications {
                 .setSmallIcon(R.drawable.ic_stat_gamedeck)
                 .setContentIntent(pending)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
                 .build()
             manager.notify(ERROR_ID, notification)
         } catch (e: RuntimeException) {

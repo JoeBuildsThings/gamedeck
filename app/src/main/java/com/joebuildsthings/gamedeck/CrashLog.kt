@@ -48,6 +48,9 @@ object CrashLog {
     /** The newest report the user has not dismissed yet. */
     val latestCrash: StateFlow<String?> = _latestCrash.asStateFlow()
 
+    // Epoch of the history file whose report latestCrash holds; guarded by lock.
+    private var displayedEpoch: Long? = null
+
     private val _count = MutableStateFlow(0)
     /** How many reports the history holds. */
     val count: StateFlow<Int> = _count.asStateFlow()
@@ -163,6 +166,7 @@ object CrashLog {
                 if (CrashRetention.epochOf(name) != null && !File(dir, name).delete()) Log.w(TAG, "Deleting $name failed")
             }
             _latestCrash.value = null
+            displayedEpoch = null
             _count.value = countIn(dir)
             _revision.value = _revision.value + 1
         }
@@ -171,11 +175,14 @@ object CrashLog {
     /** Closes the crash dialog; the report stays in the history. */
     fun markRead(context: Context) {
         val appContext = context.applicationContext
-        _latestCrash.value = null
         try {
             synchronized(lock) {
-                val newest = newestEpoch(historyDir(appContext)) ?: return
-                File(appContext.filesDir, SEEN_FILE).writeText(newest.toString())
+                // Mark the report that was shown, not whatever is newest by now.
+                val shown = displayedEpoch
+                _latestCrash.value = null
+                displayedEpoch = null
+                if (shown == null) return
+                File(appContext.filesDir, SEEN_FILE).writeText(shown.toString())
             }
         } catch (e: Exception) {
             Log.w(TAG, "Saving the read marker failed", e)
@@ -201,14 +208,13 @@ object CrashLog {
             var saved: File? = null
             try {
                 if (!dir.isDirectory && !dir.mkdirs()) Log.e(TAG, "Creating the crash history folder failed")
-                var epoch = timeMs
-                var file = File(dir, CrashRetention.fileName(epoch))
-                while (file.exists()) {
-                    epoch++
-                    file = File(dir, CrashRetention.fileName(epoch))
-                }
+                // Always newer than every saved name, even if the clock went backwards, so the
+                // newest report is never pruned first or hidden behind the read marker.
+                val epoch = maxOf(timeMs, (newestEpoch(dir) ?: -1L) + 1L)
+                val file = File(dir, CrashRetention.fileName(epoch))
                 file.writeText(report)
                 saved = file
+                displayedEpoch = epoch
                 prune(dir)
             } catch (e: Exception) {
                 Log.e(TAG, "Writing the crash report failed", e)
@@ -249,13 +255,9 @@ object CrashLog {
         if (text.isNotBlank()) {
             val dir = historyDir(context)
             if (!dir.isDirectory && !dir.mkdirs()) Log.e(TAG, "Creating the crash history folder failed")
-            var epoch = legacy.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
-            var file = File(dir, CrashRetention.fileName(epoch))
-            while (file.exists()) {
-                epoch++
-                file = File(dir, CrashRetention.fileName(epoch))
-            }
-            file.writeText(text)
+            val stamp = legacy.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            val epoch = maxOf(stamp, (newestEpoch(dir) ?: -1L) + 1L)
+            File(dir, CrashRetention.fileName(epoch)).writeText(text)
             prune(dir)
         }
         if (!legacy.delete()) Log.w(TAG, "Deleting the old crash report failed")
@@ -270,11 +272,13 @@ object CrashLog {
         } catch (e: Exception) {
             0L
         }
-        _latestCrash.value = if (newest != null && newest > seen) {
+        val unread = if (newest != null && newest > seen) {
             File(dir, CrashRetention.fileName(newest)).readText().takeIf { it.isNotBlank() }
         } else {
             null
         }
+        _latestCrash.value = unread
+        displayedEpoch = if (unread != null) newest else null
     }
 
     private fun historyDir(context: Context) = File(context.filesDir, DIR)
