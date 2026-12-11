@@ -55,6 +55,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Carbon700
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
 import com.joebuildsthings.gamedeck.ui.theme.Carbon900
 import com.joebuildsthings.gamedeck.ui.theme.Cyan
+import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import com.joebuildsthings.gamedeck.ui.theme.Motion
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
@@ -348,16 +349,27 @@ fun SquareGlyphButton(
     }
 }
 
-/** Bottom tabs with slanted outer ends; the selected tab is lit. */
+/**
+ * Bottom tabs with slanted outer ends; the selected tab is lit. A positive entry in [badges]
+ * shows that count in a Danger badge beside the tab's label.
+ */
 @Composable
-fun AngledTabs(labels: List<String>, glyphs: List<Glyph>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun AngledTabs(
+    labels: List<String>,
+    glyphs: List<Glyph>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    badges: List<Int> = emptyList(),
+    tabWidth: Dp = 184.dp
+) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
             val shape = remember(index) { SlantShape(slantLeft = index == 0) }
             Row(
                 Modifier
-                    .width(184.dp)
+                    .width(tabWidth)
                     .height(42.dp)
                     .glowBorder(Signature, shape, glow = 8.dp, intensity = if (on) 1f else 0f)
                     .clip(shape)
@@ -369,6 +381,19 @@ fun AngledTabs(labels: List<String>, glyphs: List<Glyph>, selected: Int, onSelec
                 GlyphIcon(glyphs[index], if (on) TextHigh else TextMid, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(label, style = GameDeckTheme.type.labelLarge, color = if (on) TextHigh else TextMid)
+                val badge = badges.getOrElse(index) { 0 }
+                if (badge > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (badge > 99) "99+" else badge.toString(),
+                        style = NumStyle.Small,
+                        color = Carbon900,
+                        modifier = Modifier
+                            .clip(rememberCutCorner(4.dp))
+                            .background(Danger)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }

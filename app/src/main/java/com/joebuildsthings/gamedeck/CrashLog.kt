@@ -3,77 +3,314 @@ package com.joebuildsthings.gamedeck
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.joebuildsthings.gamedeck.core.crash.CrashRetention
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/** One saved report from the crash history. */
+data class CrashEntry(val fileName: String, val timeMs: Long, val source: String, val text: String) {
+    /** The first line of the stack trace, which names the exception. */
+    val firstErrorLine: String
+        get() {
+            val lines = text.lines()
+            val blank = lines.indexOfFirst { it.isBlank() }
+            return lines.drop(blank + 1).firstOrNull { it.isNotBlank() }?.trim() ?: source
+        }
+}
 
 /**
- * Captures uncaught exceptions and caught service errors inside private filesDir
- * until the user explicitly clears the report.
+ * Keeps a rolling history of crash and caught error reports inside private filesDir, each
+ * with the app's own recent logcat, so the user can read them without a computer.
  */
 object CrashLog {
 
     private const val TAG = "GameDeckCrash"
-    private const val FILE_NAME = "last_crash.txt"
-    private var installed = false
+    private const val LEGACY_FILE = "last_crash.txt"
+    private const val DIR = "crash_logs"
+    private const val SEEN_FILE = "crash_logs_seen.txt"
+    private const val KEEP = 20
+    private const val LOGCAT_BUDGET_MS = 2000L
+    private const val LOGCAT_MAX_BYTES = 64 * 1024
+
+    @Volatile private var installed = false
+    private val lock = Any()
 
     private val _latestCrash = MutableStateFlow<String?>(null)
+    /** The newest report the user has not dismissed yet. */
     val latestCrash: StateFlow<String?> = _latestCrash.asStateFlow()
+
+    private val _count = MutableStateFlow(0)
+    /** How many reports the history holds. */
+    val count: StateFlow<Int> = _count.asStateFlow()
+
+    // Caught errors gather logcat here, off the thread that hit the error.
+    private val background: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "GameDeckCrashLog").apply { isDaemon = true } }
+    }
 
     fun install(context: Context) {
         val appContext = context.applicationContext
-        if (_latestCrash.value == null) {
-            _latestCrash.value = read(appContext)
-        }
         if (installed) return
         installed = true
+        try {
+            synchronized(lock) {
+                migrateLegacy(appContext)
+                refreshState(appContext)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Loading the crash history failed", e)
+        }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            writeReport(appContext, "UNCAUGHT [${thread.name}]", error)
+            // Never throw from here, and always hand the crash on to the system.
+            try {
+                val now = System.currentTimeMillis()
+                val report = buildReport(now, "UNCAUGHT [${thread.name}]", error) + logcatSection()
+                save(appContext, now, report)
+            } catch (t: Throwable) {
+                try {
+                    Log.e(TAG, "Saving the crash report failed", t)
+                } catch (ignored: Throwable) {
+                }
+            }
             previous?.uncaughtException(thread, error)
         }
     }
 
-    fun record(context: Context, tag: String, error: Throwable) {
-        writeReport(context.applicationContext, "CAUGHT [$tag]", error)
-    }
-
-    fun read(context: Context): String? {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return null
-        return try {
-            file.readText().takeIf { it.isNotBlank() }
-        } catch (e: IOException) {
-            Log.w(TAG, "Reading the crash report failed", e)
-            null
+    /**
+     * Records a caught error. The report is saved in the background once logcat has been read.
+     * With [notify], a notification points the user to the logs once it is saved.
+     */
+    fun record(context: Context, tag: String, error: Throwable, notify: Boolean = false) {
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        val source = "CAUGHT [$tag]"
+        val report = try {
+            buildReport(now, source, error)
+        } catch (e: Exception) {
+            Log.e(TAG, "Building the crash report failed", e)
+            return
+        }
+        val task = Runnable {
+            try {
+                save(appContext, now, report + logcatSection())
+                if (notify) GameDeckNotifications.showError(appContext, source)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Saving the crash report failed", t)
+            }
+        }
+        try {
+            background.execute(task)
+        } catch (e: Exception) {
+            Log.w(TAG, "Crash log thread unavailable, saving without logcat", e)
+            try {
+                save(appContext, now, report)
+            } catch (e2: Exception) {
+                Log.e(TAG, "Saving the crash report failed", e2)
+            }
         }
     }
 
-    fun clear(context: Context) {
-        _latestCrash.value = null
-        val file = File(context.filesDir, FILE_NAME)
-        if (file.exists() && !file.delete()) Log.w(TAG, "Deleting the crash report failed")
+    /** Every saved report, newest first. Reads files, so call it off the main thread. */
+    fun all(context: Context): List<CrashEntry> = synchronized(lock) {
+        val dir = historyDir(context)
+        historyNames(dir)
+            .mapNotNull { name -> CrashRetention.epochOf(name)?.let { name to it } }
+            .sortedByDescending { it.second }
+            .mapNotNull { (name, time) ->
+                try {
+                    val text = File(dir, name).readText()
+                    val source = text.lineSequence().firstOrNull { it.startsWith("Source: ") }
+                        ?.removePrefix("Source: ")?.trim() ?: "Unknown"
+                    CrashEntry(name, time, source, text)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Reading $name failed", e)
+                    null
+                }
+            }
     }
 
-    private fun writeReport(context: Context, source: String, error: Throwable) {
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-        val report = buildString {
+    /** Deletes the whole history. */
+    fun clearAll(context: Context) {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            val dir = historyDir(appContext)
+            historyNames(dir).forEach { name ->
+                if (CrashRetention.epochOf(name) != null && !File(dir, name).delete()) Log.w(TAG, "Deleting $name failed")
+            }
+            _latestCrash.value = null
+            _count.value = countIn(dir)
+        }
+    }
+
+    /** Closes the crash dialog; the report stays in the history. */
+    fun markRead(context: Context) {
+        val appContext = context.applicationContext
+        _latestCrash.value = null
+        try {
+            synchronized(lock) {
+                val newest = newestEpoch(historyDir(appContext)) ?: return
+                File(appContext.filesDir, SEEN_FILE).writeText(newest.toString())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Saving the read marker failed", e)
+        }
+    }
+
+    private fun buildReport(timeMs: Long, source: String, error: Throwable): String {
+        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(timeMs))
+        return buildString {
             appendLine("Time: $timestamp")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("App: ${BuildConfig.VERSION_NAME}")
             appendLine("Source: $source")
             appendLine()
             appendLine(error.stackTraceToString())
         }
-        _latestCrash.value = report
+    }
+
+    private fun save(context: Context, timeMs: Long, report: String) {
+        synchronized(lock) {
+            val dir = historyDir(context)
+            try {
+                if (!dir.isDirectory && !dir.mkdirs()) Log.e(TAG, "Creating the crash history folder failed")
+                var epoch = timeMs
+                var file = File(dir, CrashRetention.fileName(epoch))
+                while (file.exists()) {
+                    epoch++
+                    file = File(dir, CrashRetention.fileName(epoch))
+                }
+                file.writeText(report)
+                prune(dir)
+            } catch (e: Exception) {
+                Log.e(TAG, "Writing the crash report failed", e)
+            }
+            _latestCrash.value = report
+            _count.value = countIn(dir)
+        }
+    }
+
+    private fun prune(dir: File) {
+        CrashRetention.toDelete(historyNames(dir), KEEP).forEach { name ->
+            if (!File(dir, name).delete()) Log.w(TAG, "Deleting old report $name failed")
+        }
+    }
+
+    /** Moves the single report older versions kept into the history. */
+    private fun migrateLegacy(context: Context) {
+        val legacy = File(context.filesDir, LEGACY_FILE)
+        if (!legacy.exists()) return
+        val text = legacy.readText()
+        if (text.isNotBlank()) {
+            val dir = historyDir(context)
+            if (!dir.isDirectory && !dir.mkdirs()) Log.e(TAG, "Creating the crash history folder failed")
+            var epoch = legacy.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            var file = File(dir, CrashRetention.fileName(epoch))
+            while (file.exists()) {
+                epoch++
+                file = File(dir, CrashRetention.fileName(epoch))
+            }
+            file.writeText(text)
+            prune(dir)
+        }
+        if (!legacy.delete()) Log.w(TAG, "Deleting the old crash report failed")
+    }
+
+    private fun refreshState(context: Context) {
+        val dir = historyDir(context)
+        _count.value = countIn(dir)
+        val newest = newestEpoch(dir)
+        val seen = try {
+            File(context.filesDir, SEEN_FILE).takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+        _latestCrash.value = if (newest != null && newest > seen) {
+            File(dir, CrashRetention.fileName(newest)).readText().takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    }
+
+    private fun historyDir(context: Context) = File(context.filesDir, DIR)
+
+    private fun historyNames(dir: File): List<String> = dir.list()?.toList() ?: emptyList()
+
+    private fun countIn(dir: File): Int = historyNames(dir).count { CrashRetention.epochOf(it) != null }
+
+    private fun newestEpoch(dir: File): Long? = historyNames(dir).mapNotNull { CrashRetention.epochOf(it) }.maxOrNull()
+
+    private fun logcatSection(): String {
+        val body = try {
+            captureLogcat()
+        } catch (t: Throwable) {
+            "Logcat unavailable: ${t.message ?: t.javaClass.simpleName}\n"
+        }
+        return "\nLogcat\n\n$body"
+    }
+
+    /**
+     * Reads this process's recent logcat. Reading needs no permission for our own pid. The read
+     * runs on a helper thread so a stuck logcat can never hold us past the budget.
+     */
+    private fun captureLogcat(): String {
+        val process = ProcessBuilder(
+            "logcat", "-d", "-v", "threadtime", "-t", "300", "--pid=${android.os.Process.myPid()}"
+        ).redirectErrorStream(true).start()
+        val out = ByteArrayOutputStream()
+        val reader = Thread({
+            try {
+                process.inputStream.use { input ->
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        synchronized(out) {
+                            out.write(buf, 0, n)
+                            // Keep only the newest part; the lines nearest the error matter most.
+                            if (out.size() > LOGCAT_MAX_BYTES * 2) {
+                                val all = out.toByteArray()
+                                out.reset()
+                                out.write(all, all.size - LOGCAT_MAX_BYTES, LOGCAT_MAX_BYTES)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // The stream closes when the process is destroyed after the budget.
+            }
+        }, "GameDeckLogcat")
+        reader.isDaemon = true
+        reader.start()
         try {
-            File(context.filesDir, FILE_NAME).writeText(report)
-        } catch (e: IOException) {
-            Log.e(TAG, "Writing the crash report failed", e)
+            reader.join(LOGCAT_BUDGET_MS)
+        } finally {
+            process.destroy()
+        }
+        val timedOut = reader.isAlive
+        var bytes = synchronized(out) { out.toByteArray() }
+        val cut = bytes.size > LOGCAT_MAX_BYTES
+        if (cut) bytes = bytes.copyOfRange(bytes.size - LOGCAT_MAX_BYTES, bytes.size)
+        var text = String(bytes, Charsets.UTF_8)
+        // A cut starts mid line; drop the partial line.
+        if (cut) text = text.substringAfter('\n', text)
+        return buildString {
+            if (text.isBlank()) {
+                appendLine("Logcat returned nothing")
+            } else {
+                append(text)
+                if (!text.endsWith("\n")) appendLine()
+            }
+            if (cut) appendLine("Older lines left out to stay under 64 KB")
+            if (timedOut) appendLine("Logcat stopped after 2 seconds")
         }
     }
 }
