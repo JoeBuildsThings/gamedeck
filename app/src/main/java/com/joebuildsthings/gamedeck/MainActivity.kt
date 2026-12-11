@@ -536,6 +536,8 @@ private fun CrashDialog(host: MainActivity) {
     val crashText by CrashLog.latestCrash.collectAsState()
     var copied by remember(crashText) { mutableStateOf(false) }
     val text = crashText ?: return
+    // Logcat makes the dialog heavy; it stays in the Logs tab and in Copy.
+    val shown = remember(text) { CrashLog.withoutLogcat(text) }
     val context = LocalContext.current
     Dialog(onDismissRequest = { }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val shape = rememberCutCorner(18.dp)
@@ -556,7 +558,7 @@ private fun CrashDialog(host: MainActivity) {
                     .verticalScroll(rememberScrollState())
             ) {
                 SelectionContainer {
-                    Text(text, style = GameDeckTheme.type.labelSmall.copy(fontFamily = FontFamily.Monospace), color = TextLow)
+                    Text(shown, style = GameDeckTheme.type.labelSmall.copy(fontFamily = FontFamily.Monospace), color = TextLow)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

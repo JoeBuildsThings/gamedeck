@@ -73,6 +73,9 @@ private const val TAG = "GameDeckLogs"
 // Clipboard and share text cross a Binder call, which fails above about 1 MB.
 private const val TRANSFER_LIMIT = 300_000
 
+// Laying out a full 64 KB logcat in one Text is slow; Copy and Share still carry everything.
+private const val RENDER_LIMIT = 20_000
+
 /** Every saved crash and caught error, newest first, ready to copy or share. */
 @Composable
 fun LogsScreen() {
@@ -80,13 +83,13 @@ fun LogsScreen() {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val count by CrashLog.count.collectAsState()
-    val latest by CrashLog.latestCrash.collectAsState()
+    val revision by CrashLog.revision.collectAsState()
     var entries by remember { mutableStateOf<List<CrashEntry>?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
     var copiedAll by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
-    LaunchedEffect(count, latest) {
+    LaunchedEffect(count, revision) {
         entries = withContext(Dispatchers.IO) { CrashLog.all(context) }
     }
     LaunchedEffect(copiedAll) {
@@ -181,6 +184,8 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
     }
     val time = remember(entry.timeMs) { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(entry.timeMs)) }
     val headline = remember(entry.fileName) { entry.firstErrorLine }
+    val shown = remember(entry.fileName, entry.text.length) { entry.text.take(RENDER_LIMIT) }
+    val cut = entry.text.length > RENDER_LIMIT
     Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
         Row(
             Modifier
@@ -224,10 +229,22 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
                     .padding(10.dp)
             ) {
                 SelectionContainer {
-                    Text(entry.text, fontFamily = Mono, fontSize = 11.sp, lineHeight = 15.sp, color = TextLow)
+                    Text(shown, fontFamily = Mono, fontSize = 11.sp, lineHeight = 15.sp, color = TextLow)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (cut) {
+                    Text(
+                        "Showing the first 20,000 characters. Copy for full log",
+                        style = GameDeckTheme.type.labelSmall,
+                        color = TextLow,
+                        modifier = Modifier.weight(1f).padding(start = 12.dp)
+                    )
+                }
                 Text(
                     if (copied) "Copied" else "Copy",
                     style = GameDeckTheme.type.labelLarge,
