@@ -1,5 +1,6 @@
 package com.joebuildsthings.gamedeck
 
+import android.annotation.SuppressLint
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -18,6 +19,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.collectAsState
@@ -422,6 +424,24 @@ class OverlayService : Service() {
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 
+    /**
+     * The sidebar window wraps its card and docks it to the handle's edge, vertically centred.
+     * Touches outside it reach the game, and each one is also reported to it as ACTION_OUTSIDE.
+     */
+    private fun panelParams(left: Boolean) = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.CENTER_VERTICAL or (if (left) Gravity.START else Gravity.END)
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+
     private val handleListener = object : EdgeHandleView.Listener {
         override fun onOpen() = openPanel()
 
@@ -464,9 +484,11 @@ class OverlayService : Service() {
     }
 
     /** Builds the Compose panel on demand; it is torn down again in [removePanel]. */
+    @SuppressLint("ClickableViewAccessibility")
     private fun openPanel() {
         if (panelView != null || session.value == null) return
         val wm = windowManager ?: return
+        val left = GameDeckState.handleLeft.value
         val owner = OverlayLifecycleOwner()
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -479,13 +501,22 @@ class OverlayService : Service() {
                     val open by panelOpen.collectAsState()
                     val reading by fps.collectAsState()
                     val history by fpsHistory.collectAsState()
-                    GameSidebar(current, open, reading, history, sidebarActions)
+                    GameSidebar(current, open, left, reading, history, sidebarActions)
+                }
+            }
+            // A tap on the game closes the card; the window goes once the slide out ends.
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    panelOpen.value = false
+                    true
+                } else {
+                    false
                 }
             }
         }
         owner.start()
         try {
-            wm.addView(view, overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT))
+            wm.addView(view, panelParams(left))
             panelView = view
             panelOwner = owner
             handleView?.visibility = View.INVISIBLE

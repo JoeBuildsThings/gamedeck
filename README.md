@@ -1,6 +1,6 @@
 # GameDeck
 
-**A game space for any Android phone.** A landscape game lobby for your games, and an in game sidebar that appears by itself when a game opens. Swipe the lit edge handle and two panels slide out: live FPS and device stats on one side, game tools on the other.
+**A game space for any Android phone.** A landscape game lobby for your games, and an in game sidebar that appears by itself when a game opens. Swipe the lit edge handle and one compact card slides out beside the game, with live FPS and device stats on one tab and game tools on the other.
 
 [![Build](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml/badge.svg)](https://github.com/JoeBuildsThings/gamedeck/actions/workflows/build.yml)
 &nbsp;Android 11 and newer &nbsp;·&nbsp; Kotlin &nbsp;·&nbsp; Jetpack Compose &nbsp;·&nbsp; No internet permission
@@ -45,7 +45,7 @@
 * Android 12 drops touches that pass through another app's opaque overlay. The reticle window's alpha is bound to `InputManager.getMaximumObscuringOpacityForTouch()`, so taps under it still reach the game.
 * The HUD runs in a `specialUse` foreground service with the Android 14 subtype property. It starts from the visible activity, or after a reboot through `BOOT_COMPLETED`, which Android 15 still allows for this service type. If a phone refuses the boot start, GameDeck posts a quiet notification that resumes detection with one tap. App updates do not restart it; detection resumes the next time GameDeck opens.
 * The panel renders Compose inside a raw `WindowManager` window with its own lifecycle, ViewModel store and saved state owner.
-* The panel window is full screen with a scrim so taps cannot leak into the game, and it is removed only after the slide out animation finishes.
+* The panel window wraps one docked card, so the game stays visible and touchable beside it. A tap outside the card closes it, and the window is removed only after the slide out animation finishes.
 * A permission dialog or the notification shade does not end a session: another app must stay in front for three seconds first.
 
 **Crash containment.**

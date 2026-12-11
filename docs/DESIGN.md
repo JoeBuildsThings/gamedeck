@@ -5,7 +5,7 @@
 * **Product:** a game space for any Android phone: a lobby for your games and a sidebar that appears in game.
 * **Character:** charged, sharp, in control.
 * **World:** a gaming phone's own game mode. Deep navy panels, angular panel lines, an electric blue accent with cyan lit edges, and a central emblem with HUD rings.
-* **Moments:** the emblem, the Start game control, and the two sidebar panels sliding in from both edges.
+* **Moments:** the emblem, the Start game control, and the sidebar card sliding in from the handle's edge with the game left visible beside it.
 * **Signature:** lit edges. A soft glow under a crisp blue to cyan stroke marks whatever is selected or primary, and nothing else.
 
 ## Color
@@ -39,7 +39,7 @@
 
 One curve, `CubicBezier(0.2, 0, 0, 1)`, at 160ms or 240ms:
 
-* The sidebar slides out of the screen edge while the game dims behind it.
+* The sidebar card slides in from the handle's edge with a fade. Nothing dims the game, and a tap on the game closes the card.
 * The emblem rings turn a short way when you pick another game.
 * Values roll up when they change; ring gauges and the headroom bar fill smoothly.
 * Nothing loops. The lobby draws nothing while it is idle.
