@@ -168,10 +168,11 @@ private fun SidebarCard(
             Spacer(Modifier.height(12.dp))
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Stats runs tighter so it fits a 360dp tall landscape screen.
+                verticalArrangement = Arrangement.spacedBy(if (section == SidebarSection.Stats) 8.dp else 12.dp)
             ) {
                 when (section) {
-                    SidebarSection.Stats -> StatsSection(history, fps, actions)
+                    SidebarSection.Stats -> StatsSection(history, actions)
                     SidebarSection.Tools -> ToolsSection(actions)
                 }
             }
@@ -224,12 +225,17 @@ private fun SidebarHeader(session: GameSession?, fps: FpsReading?, actions: Side
             Text(PlayTime.clock(now - session.startedAtMs), style = NumStyle.Small, color = TextMid, maxLines = 1)
         }
         Spacer(Modifier.width(10.dp))
-        Text(
-            if (shell == ShellState.Ready) "FPS ${fps?.fps?.toInt() ?: 0}" else "FPS N/A",
-            style = NumStyle.Small,
-            color = Cyan,
-            maxLines = 1
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                if (shell == ShellState.Ready) "FPS ${fps?.fps?.toInt() ?: 0}" else "FPS N/A",
+                style = NumStyle.Small,
+                color = Cyan,
+                maxLines = 1
+            )
+            if (shell == ShellState.Ready) {
+                Text("1% low ${fps?.lowFps?.toInt() ?: 0}", style = GameDeckTheme.type.labelSmall, color = TextLow, maxLines = 1)
+            }
+        }
         Box(
             Modifier
                 .size(36.dp)
@@ -242,7 +248,7 @@ private fun SidebarHeader(session: GameSession?, fps: FpsReading?, actions: Side
 }
 
 @Composable
-private fun StatsSection(history: List<Float>, fps: FpsReading?, actions: SidebarActions) {
+private fun StatsSection(history: List<Float>, actions: SidebarActions) {
     val stats by TelemetryRepository.snapshot.collectAsState()
     val shell by Shell.state.collectAsState()
 
@@ -270,14 +276,7 @@ private fun StatsSection(history: List<Float>, fps: FpsReading?, actions: Sideba
     }
 
     if (shell == ShellState.Ready) {
-        Column {
-            Row(Modifier.fillMaxWidth()) {
-                Text("Frame rate", style = GameDeckTheme.type.labelMedium, color = TextLow, modifier = Modifier.weight(1f))
-                Text("1% low ${fps?.lowFps?.toInt() ?: 0}", style = GameDeckTheme.type.labelSmall, color = TextLow)
-            }
-            Spacer(Modifier.height(8.dp))
-            LineChart(history, Modifier.fillMaxWidth().height(40.dp), minValue = 0f)
-        }
+        LineChart(history, Modifier.fillMaxWidth().height(40.dp), minValue = 0f)
     } else {
         Column(
             Modifier
