@@ -39,6 +39,7 @@ object CrashLog {
     private const val KEEP = 20
     private const val LOGCAT_BUDGET_MS = 2000L
     private const val LOGCAT_MAX_BYTES = 64 * 1024
+    private const val LOGCAT_MARKER = "\nLogcat\n"
 
     @Volatile private var installed = false
     private val lock = Any()
@@ -50,6 +51,13 @@ object CrashLog {
     private val _count = MutableStateFlow(0)
     /** How many reports the history holds. */
     val count: StateFlow<Int> = _count.asStateFlow()
+
+    private val _revision = MutableStateFlow(0)
+    /** Bumped on every change to the history, including logcat being appended to a report. */
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
+    /** The part of a report before its logcat section: header and stack trace. */
+    fun withoutLogcat(text: String): String = text.substringBefore(LOGCAT_MARKER).trimEnd()
 
     // Caught errors gather logcat here, off the thread that hit the error.
     private val background: ExecutorService by lazy {
@@ -73,8 +81,10 @@ object CrashLog {
             // Never throw from here, and always hand the crash on to the system.
             try {
                 val now = System.currentTimeMillis()
-                val report = buildReport(now, "UNCAUGHT [${thread.name}]", error) + logcatSection()
-                save(appContext, now, report)
+                val report = buildReport(now, "UNCAUGHT [${thread.name}]", error)
+                // The stack trace reaches disk first; logcat is added once read.
+                val file = save(appContext, now, report)
+                appendLogcat(file, report, logcatSection())
             } catch (t: Throwable) {
                 try {
                     Log.e(TAG, "Saving the crash report failed", t)
@@ -86,8 +96,9 @@ object CrashLog {
     }
 
     /**
-     * Records a caught error. The report is saved in the background once logcat has been read.
-     * With [notify], a notification points the user to the logs once it is saved.
+     * Records a caught error. The stack trace is saved at once, so a process killed right after
+     * still leaves it on disk; logcat is read and appended in the background. With [notify], a
+     * notification points the user to the logs once logcat is in.
      */
     fun record(context: Context, tag: String, error: Throwable, notify: Boolean = false) {
         val appContext = context.applicationContext
@@ -99,23 +110,28 @@ object CrashLog {
             Log.e(TAG, "Building the crash report failed", e)
             return
         }
+        val file = try {
+            save(appContext, now, report)
+        } catch (e: Exception) {
+            Log.e(TAG, "Saving the crash report failed", e)
+            null
+        }
         val task = Runnable {
             try {
-                save(appContext, now, report + logcatSection())
+                appendLogcat(file, report, logcatSection())
+            } catch (t: Throwable) {
+                Log.e(TAG, "Adding logcat to the crash report failed", t)
+            }
+            try {
                 if (notify) GameDeckNotifications.showError(appContext, source)
             } catch (t: Throwable) {
-                Log.e(TAG, "Saving the crash report failed", t)
+                Log.e(TAG, "Posting the error notification failed", t)
             }
         }
         try {
             background.execute(task)
         } catch (e: Exception) {
-            Log.w(TAG, "Crash log thread unavailable, saving without logcat", e)
-            try {
-                save(appContext, now, report)
-            } catch (e2: Exception) {
-                Log.e(TAG, "Saving the crash report failed", e2)
-            }
+            Log.w(TAG, "Crash log thread unavailable, report saved without logcat", e)
         }
     }
 
@@ -148,6 +164,7 @@ object CrashLog {
             }
             _latestCrash.value = null
             _count.value = countIn(dir)
+            _revision.value = _revision.value + 1
         }
     }
 
@@ -177,9 +194,11 @@ object CrashLog {
         }
     }
 
-    private fun save(context: Context, timeMs: Long, report: String) {
+    /** Writes a new history file and returns it, or null when writing failed. */
+    private fun save(context: Context, timeMs: Long, report: String): File? =
         synchronized(lock) {
             val dir = historyDir(context)
+            var saved: File? = null
             try {
                 if (!dir.isDirectory && !dir.mkdirs()) Log.e(TAG, "Creating the crash history folder failed")
                 var epoch = timeMs
@@ -189,12 +208,30 @@ object CrashLog {
                     file = File(dir, CrashRetention.fileName(epoch))
                 }
                 file.writeText(report)
+                saved = file
                 prune(dir)
             } catch (e: Exception) {
                 Log.e(TAG, "Writing the crash report failed", e)
             }
             _latestCrash.value = report
             _count.value = countIn(dir)
+            _revision.value = _revision.value + 1
+            saved
+        }
+
+    /** Adds the logcat section to a saved report, unless the user cleared it meanwhile. */
+    private fun appendLogcat(file: File?, report: String, section: String) {
+        synchronized(lock) {
+            if (file != null && file.exists()) {
+                try {
+                    file.appendText(section)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Adding logcat to the crash report failed", e)
+                }
+            }
+            // Keep the dialog in step, but only if it still shows this same report.
+            if (_latestCrash.value == report) _latestCrash.value = report + section
+            _revision.value = _revision.value + 1
         }
     }
 
@@ -254,7 +291,7 @@ object CrashLog {
         } catch (t: Throwable) {
             "Logcat unavailable: ${t.message ?: t.javaClass.simpleName}\n"
         }
-        return "\nLogcat\n\n$body"
+        return "$LOGCAT_MARKER\n$body"
     }
 
     /**
