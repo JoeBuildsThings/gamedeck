@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -289,7 +290,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val label: String, val glyph: Glyph) {
     Lobby("Game Lobby", Glyph.Home),
     Toolbox("Toolbox", Glyph.Grid),
-    Logs("Logs", Glyph.History)
+    Logs("Logs", Glyph.Log)
 }
 
 @Composable
@@ -420,6 +421,8 @@ private fun GameDeckApp(host: MainActivity) {
             }
         }
 
+        // Keep the centred tabs clear of the two 42dp buttons on the right (92dp with the gap).
+        val tabWidth = ((LocalConfiguration.current.screenWidthDp - 244) / 3).coerceIn(112, 160).dp
         Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp)) {
             AngledTabs(
                 labels = Tab.entries.map { it.label },
@@ -428,7 +431,7 @@ private fun GameDeckApp(host: MainActivity) {
                 onSelect = { tab = it },
                 modifier = Modifier.align(Alignment.Center),
                 badges = Tab.entries.map { if (it == Tab.Logs) errorCount else 0 },
-                tabWidth = 160.dp
+                tabWidth = tabWidth
             )
             Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SquareGlyphButton(Glyph.History, "Session history", onClick = { showSessions = true }, size = 42.dp)

@@ -366,7 +366,7 @@ fun AngledTabs(
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         labels.forEachIndexed { index, label ->
             val on = index == selected
-            val shape = remember(index) { SlantShape(slantLeft = index == 0) }
+            val shape = remember(index, labels.size) { SlantShape(slantLeft = index == 0, slantRight = index == labels.lastIndex) }
             Row(
                 Modifier
                     .width(tabWidth)
@@ -399,15 +399,14 @@ fun AngledTabs(
     }
 }
 
-private class SlantShape(private val slantLeft: Boolean) : Shape {
+/** Slants only the outer ends of the tab row, so interior edges stay square and meet flush. */
+private class SlantShape(private val slantLeft: Boolean, private val slantRight: Boolean) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val s = size.height * 0.6f
+        val topLeft = if (slantLeft) s else 0f
+        val topRight = if (slantRight) size.width - s else size.width
         return Outline.Generic(Path().apply {
-            if (slantLeft) {
-                moveTo(s, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height); lineTo(0f, size.height)
-            } else {
-                moveTo(0f, 0f); lineTo(size.width - s, 0f); lineTo(size.width, size.height); lineTo(0f, size.height)
-            }
+            moveTo(topLeft, 0f); lineTo(topRight, 0f); lineTo(size.width, size.height); lineTo(0f, size.height)
             close()
         })
     }

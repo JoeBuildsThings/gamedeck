@@ -177,7 +177,7 @@ fun HeadroomBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-enum class Glyph { Reticle, Power, Moon, Timer, Swap, Plus, Gear, Chevron, Close, Check, Home, Grid, Bolt, Sun, History }
+enum class Glyph { Reticle, Power, Moon, Timer, Swap, Plus, Gear, Chevron, Close, Check, Home, Grid, Bolt, Sun, History, Log }
 
 /** Glyphs are drawn, not loaded: no vector resources, and filled shapes are built once per size. */
 @Composable
@@ -307,6 +307,12 @@ private fun DrawScope.drawGlyph(glyph: Glyph, color: Color, shape: Path?) {
             line(0.5f, 0.3f, 0.5f, 0.52f)
             line(0.5f, 0.52f, 0.66f, 0.62f)
             line(0.12f, 0.2f, 0.16f, 0.4f)
+        }
+        Glyph.Log -> {
+            drawRect(color, Offset(w * 0.2f, h * 0.1f), Size(w * 0.6f, h * 0.8f), style = s)
+            line(0.34f, 0.34f, 0.66f, 0.34f)
+            line(0.34f, 0.5f, 0.66f, 0.5f)
+            line(0.34f, 0.66f, 0.54f, 0.66f)
         }
     }
 }
