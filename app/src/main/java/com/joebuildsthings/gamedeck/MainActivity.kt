@@ -75,6 +75,8 @@ import com.joebuildsthings.gamedeck.core.sessions.SessionStore
 import com.joebuildsthings.gamedeck.core.state.DetectionStatus
 import com.joebuildsthings.gamedeck.core.state.GameDeckState
 import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.core.update.ReleaseInfo
+import com.joebuildsthings.gamedeck.core.update.UpdateChecker
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.screens.AddGamesDialog
 import com.joebuildsthings.gamedeck.screens.GameSettingsDialog
@@ -94,6 +96,7 @@ import com.joebuildsthings.gamedeck.ui.components.glowBorder
 import com.joebuildsthings.gamedeck.ui.components.mechaBackdrop
 import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
 import com.joebuildsthings.gamedeck.ui.theme.Barlow
+import com.joebuildsthings.gamedeck.ui.theme.BlueFill
 import com.joebuildsthings.gamedeck.ui.theme.BlueText
 import com.joebuildsthings.gamedeck.ui.theme.BlueTint
 import com.joebuildsthings.gamedeck.ui.theme.Carbon800
@@ -146,11 +149,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             GameDeckTheme {
                 CrashDialog()
+                UpdateDialog(host = this)
                 GameDeckApp(host = this)
             }
         }
         // A recreated activity has already handled its launch intent.
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+            lifecycleScope.launch { UpdateChecker.check(applicationContext) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -205,6 +212,12 @@ class MainActivity : ComponentActivity() {
 
     fun openSettings(intent: Intent) {
         runCatching { startActivity(intent) }.onFailure { err -> CrashLog.record(this, "MainActivity.openSettings", err) }
+    }
+
+    fun openUpdate(info: ReleaseInfo) {
+        val target = info.apkUrl ?: info.pageUrl
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
+            .onFailure { err -> CrashLog.record(this, "MainActivity.openUpdate", err) }
     }
 
     fun startGame(pkg: String) {
@@ -548,6 +561,74 @@ private fun CrashDialog() {
                             copied = true
                         }
                         .padding(12.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Offers a newer release. Waits for the crash report to be closed first. */
+@Composable
+private fun UpdateDialog(host: MainActivity) {
+    val crashText by CrashLog.latestCrash.collectAsState()
+    val release by UpdateChecker.available.collectAsState()
+    var hiddenTag by remember { mutableStateOf<String?>(null) }
+    val info: ReleaseInfo = release ?: return
+    if (crashText != null || hiddenTag == info.tag) return
+    val context = LocalContext.current
+    Dialog(onDismissRequest = { hiddenTag = info.tag }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = rememberCutCorner(18.dp)
+        val notes = info.notes.trim().take(600)
+        Column(
+            Modifier
+                .fillMaxWidth(0.7f)
+                .glowBorder(Signature, shape, glow = 12.dp, intensity = 0.7f)
+                .clip(shape)
+                .background(Carbon800)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Update available", style = GameDeckTheme.type.titleMedium, color = TextHigh)
+            Text(
+                "Version ${info.tag.removePrefix("v").removePrefix("V")} is out. You have ${BuildConfig.VERSION_NAME}.",
+                style = GameDeckTheme.type.labelLarge,
+                color = TextHigh
+            )
+            if (notes.isNotBlank()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(notes, style = GameDeckTheme.type.labelSmall, color = TextMid)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Skip this version",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = TextLow,
+                    modifier = Modifier.clickable { UpdateChecker.dismiss(context) }.padding(12.dp)
+                )
+                Text(
+                    "Later",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = TextMid,
+                    modifier = Modifier.clickable { hiddenTag = info.tag }.padding(12.dp)
+                )
+                Text(
+                    "Download",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = TextHigh,
+                    modifier = Modifier
+                        .clip(rememberCutCorner(6.dp))
+                        .background(BlueFill)
+                        .clickable {
+                            host.openUpdate(info)
+                            UpdateChecker.dismiss(context)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
         }
