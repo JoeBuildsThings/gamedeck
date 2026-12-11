@@ -105,7 +105,7 @@ class OverlayService : Service() {
     // Without a handler, any exception in a loop below would kill the whole process.
     private val crashGuard = CoroutineExceptionHandler { _, err ->
         Log.e(TAG, "Overlay coroutine failed", err)
-        CrashLog.record(this, "OverlayService.coroutine", err)
+        CrashLog.record(this, "OverlayService.coroutine", err, notify = true)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + crashGuard)
 
@@ -177,7 +177,7 @@ class OverlayService : Service() {
             )
         } catch (e: RuntimeException) {
             Log.e(TAG, "Could not enter the foreground.", e)
-            CrashLog.record(this, "OverlayService.startForeground", e)
+            CrashLog.record(this, "OverlayService.startForeground", e, notify = true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -473,7 +473,7 @@ class OverlayService : Service() {
             handleParams = params
         } catch (e: RuntimeException) {
             Log.e(TAG, "Edge handle addView failed", e)
-            CrashLog.record(this, "OverlayService.showHandle", e)
+            CrashLog.record(this, "OverlayService.showHandle", e, notify = true)
         }
     }
 
@@ -523,7 +523,7 @@ class OverlayService : Service() {
             panelOpen.value = true
         } catch (e: RuntimeException) {
             Log.e(TAG, "Sidebar addView failed", e)
-            CrashLog.record(this, "OverlayService.openPanel", e)
+            CrashLog.record(this, "OverlayService.openPanel", e, notify = true)
             owner.destroy()
         }
     }

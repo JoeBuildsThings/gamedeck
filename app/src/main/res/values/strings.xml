@@ -3,6 +3,8 @@
     <string name="overlay_channel">GameDeck Overlay</string>
     <string name="notification_watching">Watching for games</string>
     <string name="handle_description">Open GameDeck sidebar</string>
+    <string name="errors_channel">Errors</string>
+    <string name="notification_error">GameDeck hit an error</string>
     <string name="notification_resume">Tap to resume game detection</string>
     <string name="widget_description">Your last game, one tap away</string>
     <string name="widget_empty">Play a game to see it here</string>
