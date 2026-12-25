@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -82,6 +83,7 @@ import com.joebuildsthings.gamedeck.screens.AddGamesDialog
 import com.joebuildsthings.gamedeck.screens.GameSettingsDialog
 import com.joebuildsthings.gamedeck.screens.LobbyActions
 import com.joebuildsthings.gamedeck.screens.LobbyScreen
+import com.joebuildsthings.gamedeck.screens.LogsScreen
 import com.joebuildsthings.gamedeck.screens.SessionsDialog
 import com.joebuildsthings.gamedeck.screens.ToolboxActions
 import com.joebuildsthings.gamedeck.screens.ToolboxScreen
@@ -125,12 +127,13 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_PLAY = "com.joebuildsthings.gamedeck.PLAY"
         const val ACTION_SETUP_SHIZUKU = "com.joebuildsthings.gamedeck.SETUP_SHIZUKU"
+        const val ACTION_OPEN_LOGS = "com.joebuildsthings.gamedeck.OPEN_LOGS"
         const val EXTRA_PACKAGE = "package"
         private const val TAG = "GameDeck"
     }
 
     private var pendingGame: String? = null
-    /** Tab the activity was asked to open from outside (widget, sidebar). */
+    /** Tab the activity was asked to open from outside (widget, sidebar, error notification). */
     val requestedTab = MutableStateFlow<Int?>(null)
 
     // Asked once, the first time a game starts. Everything works either way: without it
@@ -148,7 +151,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             GameDeckTheme {
-                CrashDialog()
+                CrashDialog(host = this)
                 UpdateDialog(host = this)
                 GameDeckApp(host = this)
             }
@@ -183,7 +186,8 @@ class MainActivity : ComponentActivity() {
                     if (isPlayable(pkg)) startGame(pkg) else Log.w(TAG, "Ignoring a play request for a package outside the library")
                 }
             }
-            ACTION_SETUP_SHIZUKU -> requestedTab.value = 1
+            ACTION_SETUP_SHIZUKU -> requestedTab.value = Tab.Toolbox.ordinal
+            ACTION_OPEN_LOGS -> openLogs()
         }
     }
 
@@ -274,12 +278,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun openLogs() {
+        requestedTab.value = Tab.Logs.ordinal
+    }
+
     fun overlayIntent() = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
     fun writeSettingsIntent() = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
     fun appDetailsIntent(pkg: String = packageName) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
 }
 
-private enum class Tab(val label: String, val glyph: Glyph) { Lobby("Game Lobby", Glyph.Home), Toolbox("Toolbox", Glyph.Grid) }
+private enum class Tab(val label: String, val glyph: Glyph) {
+    Lobby("Game Lobby", Glyph.Home),
+    Toolbox("Toolbox", Glyph.Grid),
+    Logs("Logs", Glyph.Log)
+}
 
 @Composable
 private fun GameDeckApp(host: MainActivity) {
@@ -295,6 +307,7 @@ private fun GameDeckApp(host: MainActivity) {
     val detection by GameDeckState.detection.collectAsState()
     val shell by Shell.state.collectAsState()
     val requestedTab by host.requestedTab.collectAsState()
+    val errorCount by CrashLog.count.collectAsState()
 
     var tab by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
@@ -404,16 +417,21 @@ private fun GameDeckApp(host: MainActivity) {
                         onSource = { host.openSettings(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }
                     )
                 )
+                Tab.Logs -> LogsScreen()
             }
         }
 
+        // Keep the centred tabs clear of the two 42dp buttons on the right (92dp with the gap).
+        val tabWidth = ((LocalConfiguration.current.screenWidthDp - 244) / 3).coerceIn(112, 160).dp
         Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp)) {
             AngledTabs(
                 labels = Tab.entries.map { it.label },
                 glyphs = Tab.entries.map { it.glyph },
                 selected = tab,
                 onSelect = { tab = it },
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.align(Alignment.Center),
+                badges = Tab.entries.map { if (it == Tab.Logs) errorCount else 0 },
+                tabWidth = tabWidth
             )
             Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SquareGlyphButton(Glyph.History, "Session history", onClick = { showSessions = true }, size = 42.dp)
@@ -516,11 +534,13 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
 
 /** Shown on the launch after a crash, with the report ready to copy. Styled like the other dialogs. */
 @Composable
-private fun CrashDialog() {
+private fun CrashDialog(host: MainActivity) {
     val clipboard = LocalClipboardManager.current
     val crashText by CrashLog.latestCrash.collectAsState()
     var copied by remember(crashText) { mutableStateOf(false) }
     val text = crashText ?: return
+    // Logcat makes the dialog heavy; it stays in the Logs tab and in Copy.
+    val shown = remember(text) { CrashLog.withoutLogcat(text) }
     val context = LocalContext.current
     Dialog(onDismissRequest = { }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val shape = rememberCutCorner(18.dp)
@@ -541,15 +561,26 @@ private fun CrashDialog() {
                     .verticalScroll(rememberScrollState())
             ) {
                 SelectionContainer {
-                    Text(text, style = GameDeckTheme.type.labelSmall.copy(fontFamily = FontFamily.Monospace), color = TextLow)
+                    Text(shown, style = GameDeckTheme.type.labelSmall.copy(fontFamily = FontFamily.Monospace), color = TextLow)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
-                    "Clear",
+                    "Close",
                     style = GameDeckTheme.type.labelLarge,
                     color = TextMid,
-                    modifier = Modifier.clickable { CrashLog.clear(context) }.padding(12.dp)
+                    modifier = Modifier.clickable { CrashLog.markRead(context) }.padding(12.dp)
+                )
+                Text(
+                    "View logs",
+                    style = GameDeckTheme.type.labelLarge,
+                    color = BlueText,
+                    modifier = Modifier
+                        .clickable {
+                            CrashLog.markRead(context)
+                            host.openLogs()
+                        }
+                        .padding(12.dp)
                 )
                 Text(
                     if (copied) "Copied" else "Copy",
