@@ -15,6 +15,8 @@ object GameDeckPrefs {
     private const val KEY_HANDLE_Y = "handle_y"
     private const val KEY_HANDLE_LEFT = "handle_left"
     private const val KEY_PROFILE_PREFIX = "profile_"
+    private const val KEY_TUNE_PREFIX = "tune_"
+    private const val KEY_LAST_EXIT_SEEN = "last_exit_seen"
     private const val KEY_LAST_GAME = "last_game"
     private const val KEY_LAST_SUMMARY = "last_summary"
 
@@ -83,6 +85,21 @@ object GameDeckPrefs {
 
     fun saveGameProfile(context: Context, packageName: String, encoded: String) {
         prefs(context).edit().putString(KEY_PROFILE_PREFIX + packageName, encoded).apply()
+    }
+
+    /** The resolution and frame cap the player last applied to a game, as GameTune stores it. */
+    fun gameTune(context: Context, packageName: String): String? =
+        prefs(context).getString(KEY_TUNE_PREFIX + packageName, null)
+
+    fun saveGameTune(context: Context, packageName: String, encoded: String) {
+        prefs(context).edit().putString(KEY_TUNE_PREFIX + packageName, encoded).apply()
+    }
+
+    /** Time of the newest process exit already shown in the logs. */
+    fun lastExitSeen(context: Context): Long = prefs(context).getLong(KEY_LAST_EXIT_SEEN, 0L)
+
+    fun saveLastExitSeen(context: Context, timeMs: Long) {
+        prefs(context).edit().putLong(KEY_LAST_EXIT_SEEN, timeMs).apply()
     }
 
     fun lastGame(context: Context): String? = prefs(context).getString(KEY_LAST_GAME, null)

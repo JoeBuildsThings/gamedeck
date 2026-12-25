@@ -18,6 +18,11 @@
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Frame times of the game in front. Android never grants this by itself: the player does,
+         once, through Shizuku or adb. -->
+    <uses-permission
+        android:name="android.permission.DUMP"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <intent>
@@ -36,11 +41,15 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:hardwareAccelerated="false"
         android:supportsRtl="true">
 
+        <!-- Only the lobby gets a GPU context. The in game windows are small and mostly still, so
+             drawing them in software saves the memory of a second renderer beside the game. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:hardwareAccelerated="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.GameDeck">
@@ -50,9 +59,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Everything that runs beside a game lives in its own small process: no Compose, no GPU
+             context, and Android can drop the lobby from memory without closing the overlay. -->
         <service
             android:name=".OverlayService"
             android:exported="false"
+            android:process=":overlay"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -61,7 +73,8 @@
 
         <receiver
             android:name=".BootReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:process=":overlay">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
@@ -69,7 +82,8 @@
 
         <receiver
             android:name=".widget.LastGameWidget"
-            android:exported="true">
+            android:exported="true"
+            android:process=":overlay">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
