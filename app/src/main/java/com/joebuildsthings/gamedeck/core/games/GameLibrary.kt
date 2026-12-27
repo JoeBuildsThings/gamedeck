@@ -9,7 +9,6 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
-import com.joebuildsthings.gamedeck.core.state.GameSession
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,10 +41,6 @@ object GameLibrary {
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-    /** Bumped on every add or remove so the detection service reloads membership at once. */
-    private val _revision = MutableStateFlow(0)
-    val revision: StateFlow<Int> = _revision.asStateFlow()
-
     private class Cached(val version: Long, val entry: AppEntry)
     private val cache = LruCache<String, Cached>(CACHE_ENTRIES)
 
@@ -65,7 +60,7 @@ object GameLibrary {
         _loading.value = false
     }
 
-    /** Library membership without icons; cheap enough for the detection service. */
+    /** Library membership without icons. */
     suspend fun libraryPackages(context: Context): Set<String> = withContext(Dispatchers.IO) {
         membersOf(context, launchable(context))
     }
@@ -86,7 +81,6 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) + packages
         val hidden = GameDeckPrefs.hiddenPackages(context) - packages.toSet()
         GameDeckPrefs.saveLibrary(context, added, hidden)
-        _revision.value++
         refresh(context)
     }
 
@@ -94,35 +88,16 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) - packageName
         val hidden = GameDeckPrefs.hiddenPackages(context) + packageName
         GameDeckPrefs.saveLibrary(context, added, hidden)
-        _revision.value++
         refresh(context)
     }
 
     /**
-     * Drops every decoded icon while no screen shows them. The lobby refreshes on resume,
-     * and a running session keeps its own small icon.
+     * Drops every decoded icon while no screen shows them. The lobby refreshes on resume.
      */
     fun trimMemory() {
         cache.evictAll()
         _games.value = _games.value.map { it.copy(icon = null) }
     }
-
-    suspend fun session(context: Context, packageName: String, nowMs: Long): GameSession =
-        withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val info = try {
-                pm.getApplicationInfo(packageName, 0)
-            } catch (_: PackageManager.NameNotFoundException) {
-                null
-            }
-            GameSession(
-                packageName = packageName,
-                label = info?.let { pm.getApplicationLabel(it).toString() } ?: packageName,
-                icon = cache.get(packageName)?.entry?.icon
-                    ?: info?.let { pm.getApplicationIcon(it).toBitmap(ICON_PX, ICON_PX) },
-                startedAtMs = nowMs
-            )
-        }
 
     private fun membersOf(context: Context, all: List<ResolveInfo>): Set<String> {
         val detected = all

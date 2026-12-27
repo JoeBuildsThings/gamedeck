@@ -1,5 +1,6 @@
 package com.joebuildsthings.gamedeck
 
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -189,6 +190,36 @@ object CrashLog {
         }
     }
 
+    /** Rereads the history, which the overlay process writes to as well. Call it off the main thread. */
+    fun refresh(context: Context) {
+        try {
+            synchronized(lock) { refreshState(context.applicationContext) }
+            _revision.value = _revision.value + 1
+        } catch (e: Exception) {
+            Log.w(TAG, "Rereading the crash history failed", e)
+        }
+    }
+
+    /** Adds a report about something that already happened, such as Android closing a process. */
+    fun recordNote(context: Context, timeMs: Long, source: String, body: String) {
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(timeMs))
+        val report = "Time: $stamp\nDevice: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})\n" +
+            "App: ${BuildConfig.VERSION_NAME}\nSource: $source\n\n$body\n"
+        synchronized(lock) {
+            val dir = historyDir(context.applicationContext)
+            if (!dir.isDirectory && !dir.mkdirs()) return
+            var epoch = timeMs
+            while (File(dir, CrashRetention.fileName(epoch)).exists()) epoch++
+            File(dir, CrashRetention.fileName(epoch)).writeText(report)
+            prune(dir)
+            _count.value = countIn(dir)
+            _revision.value = _revision.value + 1
+        }
+    }
+
+    private fun processLabel(): String =
+        if (Application.getProcessName().endsWith(":overlay")) "overlay" else "lobby"
+
     private fun buildReport(timeMs: Long, source: String, error: Throwable): String {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(timeMs))
         return buildString {
@@ -196,6 +227,7 @@ object CrashLog {
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("App: ${BuildConfig.VERSION_NAME}")
             appendLine("Source: $source")
+            appendLine("Process: ${processLabel()}")
             appendLine()
             appendLine(error.stackTraceToString())
         }

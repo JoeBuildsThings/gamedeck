@@ -1,8 +1,11 @@
 package com.joebuildsthings.gamedeck.data.prefs
 
 import android.content.Context
-import android.content.SharedPreferences
 import com.joebuildsthings.gamedeck.core.recovery.RefreshOriginal
+import com.joebuildsthings.gamedeck.data.store.PrefsImport
+import com.joebuildsthings.gamedeck.data.store.Store
+import java.io.File
+import java.io.RandomAccessFile
 
 object GameDeckPrefs {
 
@@ -30,135 +33,149 @@ object GameDeckPrefs {
 
     const val DEFAULT_HANDLE_Y = 240
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private const val DIR = "state"
+    private const val IMPORTED = "imported"
+    private const val LOCK_FILE = "state.lock"
 
-    fun wasNotificationPermissionAsked(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+    @Volatile private var ready: Store? = null
 
-    fun markNotificationPermissionAsked(context: Context) {
-        prefs(context).edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
+    /** The shared store. Values from versions that used SharedPreferences are imported once. */
+    private fun store(context: Context): Store = ready ?: synchronized(this) {
+        ready ?: open(context.applicationContext).also { ready = it }
     }
 
-    fun isAutoDetect(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_DETECT, false)
+    private fun open(context: Context): Store {
+        val store = Store(File(context.filesDir, DIR))
+        if (store.get(IMPORTED) != null) return store
+        // Both processes may start at once after an update; the lock lets one import and one wait.
+        RandomAccessFile(File(context.filesDir, LOCK_FILE), "rw").use { file ->
+            file.channel.lock().use {
+                if (store.get(IMPORTED) == null) {
+                    val old = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    if (PrefsImport.run(old.all, store) && store.put(IMPORTED, "1")) {
+                        context.deleteSharedPreferences(PREFS_NAME)
+                    }
+                }
+            }
+        }
+        return store
+    }
+
+    private fun flag(context: Context, key: String): Boolean = store(context).get(key) == "true"
+
+    fun wasNotificationPermissionAsked(context: Context): Boolean =
+        flag(context, KEY_NOTIFICATIONS_ASKED)
+
+    fun markNotificationPermissionAsked(context: Context) {
+        store(context).put(KEY_NOTIFICATIONS_ASKED, true.toString())
+    }
+
+    fun isAutoDetect(context: Context): Boolean = flag(context, KEY_AUTO_DETECT)
 
     fun setAutoDetect(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AUTO_DETECT, enabled).apply()
+        store(context).put(KEY_AUTO_DETECT, enabled.toString())
     }
 
     /** True only when the user switched detection off themselves; otherwise it turns on by itself. */
-    fun isAutoDetectUserOff(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_DETECT_USER_OFF, false)
+    fun isAutoDetectUserOff(context: Context): Boolean = flag(context, KEY_AUTO_DETECT_USER_OFF)
 
     fun setAutoDetectUserOff(context: Context, off: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AUTO_DETECT_USER_OFF, off).apply()
+        store(context).put(KEY_AUTO_DETECT_USER_OFF, off.toString())
     }
 
     /** Apps the user added by hand. */
     fun addedPackages(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_ADDED, emptySet())?.toSet() ?: emptySet()
+        PrefsImport.decodeSet(store(context).get(KEY_ADDED))
 
     /** Detected games the user removed from the lobby. */
     fun hiddenPackages(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
+        PrefsImport.decodeSet(store(context).get(KEY_HIDDEN))
 
     fun saveLibrary(context: Context, added: Set<String>, hidden: Set<String>) {
-        prefs(context).edit()
-            .putStringSet(KEY_ADDED, added)
-            .putStringSet(KEY_HIDDEN, hidden)
-            .apply()
+        store(context).put(KEY_ADDED, PrefsImport.encodeSet(added))
+        store(context).put(KEY_HIDDEN, PrefsImport.encodeSet(hidden))
     }
 
-    fun handleY(context: Context): Int = prefs(context).getInt(KEY_HANDLE_Y, DEFAULT_HANDLE_Y)
+    fun handleY(context: Context): Int = store(context).get(KEY_HANDLE_Y)?.toIntOrNull() ?: DEFAULT_HANDLE_Y
 
     fun saveHandleY(context: Context, y: Int) {
-        prefs(context).edit().putInt(KEY_HANDLE_Y, y).apply()
+        store(context).put(KEY_HANDLE_Y, y.toString())
     }
 
-    fun isHandleLeft(context: Context): Boolean = prefs(context).getBoolean(KEY_HANDLE_LEFT, false)
+    fun isHandleLeft(context: Context): Boolean = flag(context, KEY_HANDLE_LEFT)
 
     fun setHandleLeft(context: Context, left: Boolean) {
-        prefs(context).edit().putBoolean(KEY_HANDLE_LEFT, left).apply()
+        store(context).put(KEY_HANDLE_LEFT, left.toString())
     }
 
     fun gameProfile(context: Context, packageName: String): String? =
-        prefs(context).getString(KEY_PROFILE_PREFIX + packageName, null)
+        store(context).get(KEY_PROFILE_PREFIX + packageName)
 
     fun saveGameProfile(context: Context, packageName: String, encoded: String) {
-        prefs(context).edit().putString(KEY_PROFILE_PREFIX + packageName, encoded).apply()
+        store(context).put(KEY_PROFILE_PREFIX + packageName, encoded)
     }
 
     /** The resolution and frame cap the player last applied to a game, as GameTune stores it. */
     fun gameTune(context: Context, packageName: String): String? =
-        prefs(context).getString(KEY_TUNE_PREFIX + packageName, null)
+        store(context).get(KEY_TUNE_PREFIX + packageName)
 
     fun saveGameTune(context: Context, packageName: String, encoded: String) {
-        prefs(context).edit().putString(KEY_TUNE_PREFIX + packageName, encoded).apply()
+        store(context).put(KEY_TUNE_PREFIX + packageName, encoded)
     }
 
     /** Time of the newest process exit already shown in the logs. */
-    fun lastExitSeen(context: Context): Long = prefs(context).getLong(KEY_LAST_EXIT_SEEN, 0L)
+    fun lastExitSeen(context: Context): Long = store(context).get(KEY_LAST_EXIT_SEEN)?.toLongOrNull() ?: 0L
 
     fun saveLastExitSeen(context: Context, timeMs: Long) {
-        prefs(context).edit().putLong(KEY_LAST_EXIT_SEEN, timeMs).apply()
+        store(context).put(KEY_LAST_EXIT_SEEN, timeMs.toString())
     }
 
-    fun lastGame(context: Context): String? = prefs(context).getString(KEY_LAST_GAME, null)
+    fun lastGame(context: Context): String? = store(context).get(KEY_LAST_GAME)
 
-    fun lastSummary(context: Context): String? = prefs(context).getString(KEY_LAST_SUMMARY, null)
+    fun lastSummary(context: Context): String? = store(context).get(KEY_LAST_SUMMARY)
 
     fun saveLastGame(context: Context, packageName: String, summary: String?) {
-        prefs(context).edit().putString(KEY_LAST_GAME, packageName).putString(KEY_LAST_SUMMARY, summary).apply()
+        store(context).put(KEY_LAST_GAME, packageName)
+        if (summary != null) store(context).put(KEY_LAST_SUMMARY, summary) else store(context).remove(KEY_LAST_SUMMARY)
     }
 
     // region restore snapshot
-    // Written with commit(), not apply(): the original must be on disk before the system
-    // setting changes, or a process kill in between would lose it. Each writer returns false
-    // when the write failed, and callers then leave the system setting alone.
+    // The original must be on disk before the system setting changes, or a process kill in
+    // between would lose it. Each writer returns false when the write failed, and callers then
+    // leave the system setting alone.
 
-    fun restoreDnd(context: Context): Int? = prefs(context).intOrNull(KEY_RESTORE_DND)
+    fun restoreDnd(context: Context): Int? = store(context).get(KEY_RESTORE_DND)?.toIntOrNull()
 
     fun saveRestoreDnd(context: Context, filter: Int): Boolean =
-        prefs(context).edit().putInt(KEY_RESTORE_DND, filter).commit()
+        store(context).put(KEY_RESTORE_DND, filter.toString())
 
-    fun clearRestoreDnd(context: Context): Boolean = prefs(context).edit().remove(KEY_RESTORE_DND).commit()
+    fun clearRestoreDnd(context: Context): Boolean = store(context).remove(KEY_RESTORE_DND)
 
-    fun restoreBrightness(context: Context): Int? = prefs(context).intOrNull(KEY_RESTORE_BRIGHTNESS)
+    fun restoreBrightness(context: Context): Int? = store(context).get(KEY_RESTORE_BRIGHTNESS)?.toIntOrNull()
 
     fun saveRestoreBrightness(context: Context, mode: Int): Boolean =
-        prefs(context).edit().putInt(KEY_RESTORE_BRIGHTNESS, mode).commit()
+        store(context).put(KEY_RESTORE_BRIGHTNESS, mode.toString())
 
     fun clearRestoreBrightness(context: Context): Boolean =
-        prefs(context).edit().remove(KEY_RESTORE_BRIGHTNESS).commit()
+        store(context).remove(KEY_RESTORE_BRIGHTNESS)
 
+    /** Left by versions that forced the refresh rate. Read and cleared, never written again. */
     fun restoreRefresh(context: Context): RefreshOriginal? {
-        val p = prefs(context)
-        if (!p.getBoolean(KEY_RESTORE_REFRESH, false)) return null
-        return RefreshOriginal(p.getString(KEY_RESTORE_MIN_RATE, null), p.getString(KEY_RESTORE_PEAK_RATE, null))
+        if (!flag(context, KEY_RESTORE_REFRESH)) return null
+        return RefreshOriginal(store(context).get(KEY_RESTORE_MIN_RATE), store(context).get(KEY_RESTORE_PEAK_RATE))
     }
 
-    fun saveRestoreRefresh(context: Context, original: RefreshOriginal): Boolean =
-        prefs(context).edit()
-            .putBoolean(KEY_RESTORE_REFRESH, true)
-            .putString(KEY_RESTORE_MIN_RATE, original.min)
-            .putString(KEY_RESTORE_PEAK_RATE, original.peak)
-            .commit()
-
     fun clearRestoreRefresh(context: Context): Boolean =
-        prefs(context).edit()
-            .remove(KEY_RESTORE_REFRESH)
-            .remove(KEY_RESTORE_MIN_RATE)
-            .remove(KEY_RESTORE_PEAK_RATE)
-            .commit()
+        store(context).remove(KEY_RESTORE_REFRESH) and
+            store(context).remove(KEY_RESTORE_MIN_RATE) and
+            store(context).remove(KEY_RESTORE_PEAK_RATE)
 
-    fun restoreGamePackage(context: Context): String? = prefs(context).getString(KEY_RESTORE_GAME_PACKAGE, null)
+    fun restoreGamePackage(context: Context): String? = store(context).get(KEY_RESTORE_GAME_PACKAGE)
 
-    fun saveRestoreGamePackage(context: Context, packageName: String): Boolean =
-        prefs(context).edit().putString(KEY_RESTORE_GAME_PACKAGE, packageName).commit()
 
     fun clearRestoreGamePackage(context: Context): Boolean =
-        prefs(context).edit().remove(KEY_RESTORE_GAME_PACKAGE).commit()
+        store(context).remove(KEY_RESTORE_GAME_PACKAGE)
 
-    private fun SharedPreferences.intOrNull(key: String): Int? = if (contains(key)) getInt(key, 0) else null
 
     // endregion
 }

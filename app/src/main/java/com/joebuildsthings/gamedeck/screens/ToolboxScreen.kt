@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.joebuildsthings.gamedeck.core.state.DetectionStatus
 import com.joebuildsthings.gamedeck.shell.ShellState
 import com.joebuildsthings.gamedeck.ui.components.Hairline
 import com.joebuildsthings.gamedeck.ui.components.ListRow
@@ -51,7 +50,7 @@ import com.joebuildsthings.gamedeck.ui.theme.Warn
 data class ToolboxState(
     val autoSidebar: Boolean,
     val serviceRunning: Boolean,
-    val detection: DetectionStatus,
+    val fpsAllowed: Boolean,
     val overlayAllowed: Boolean,
     val usageAllowed: Boolean,
     val focusAllowed: Boolean,
@@ -70,6 +69,7 @@ class ToolboxActions(
     val onFocus: () -> Unit,
     val onWriteSettings: () -> Unit,
     val onShell: () -> Unit,
+    val onFps: () -> Unit,
     val onNotifications: () -> Unit,
     val onBattery: () -> Unit,
     val onBackground: () -> Unit,
@@ -95,13 +95,7 @@ fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
                 Hairline()
                 ListRow("Usage access", allowed(state.usageAllowed), valueColor = tone(state.usageAllowed), onClick = actions.onUsage)
                 Hairline()
-                ListRow("Detector", if (state.serviceRunning && state.detection.watching) "Watching" else "Stopped",
-                    valueColor = if (state.serviceRunning && state.detection.watching) Ok else Warn)
-                Hairline()
-                ListRow(
-                    "App in front",
-                    state.detection.frontPackage?.let { if (state.detection.frontIsGame) "$it · game" else it } ?: "None yet"
-                )
+                ListRow("Detector", if (state.serviceRunning) "Watching" else "Stopped", valueColor = if (state.serviceRunning) Ok else Warn)
             }
             SectionLabel("Handle position")
             SegmentedControl(
@@ -116,7 +110,9 @@ fun ToolboxScreen(state: ToolboxState, actions: ToolboxActions) {
         ) {
             SectionLabel("Game tools")
             Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                ListRow("Shizuku (FPS and Boost)", shellLabel(state.shell), valueColor = if (state.shell == ShellState.Ready) TextMid else Warn, onClick = actions.onShell)
+                ListRow("Live FPS", allowed(state.fpsAllowed), valueColor = tone(state.fpsAllowed), onClick = if (state.fpsAllowed) null else actions.onFps)
+                Hairline()
+                ListRow("Shizuku", shellLabel(state.shell), valueColor = if (state.shell == ShellState.Ready) TextMid else Warn, onClick = actions.onShell)
                 Hairline()
                 ListRow("Do Not Disturb access", allowed(state.focusAllowed), valueColor = tone(state.focusAllowed), onClick = actions.onFocus)
                 Hairline()

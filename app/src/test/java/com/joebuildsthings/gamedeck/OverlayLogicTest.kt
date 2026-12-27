@@ -1,6 +1,6 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.core.telemetry.TelemetryMath
+import com.joebuildsthings.gamedeck.core.telemetry.DeviceMath
 import com.joebuildsthings.gamedeck.ui.components.headroomColor
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.Signature
@@ -12,25 +12,16 @@ class OverlayLogicTest {
 
     @Test
     fun passThroughAlpha_neverExceedsTheSystemTouchLimit() {
-        assertEquals(0.8f, TelemetryMath.passThroughAlpha(0.8f), 0f)
-        assertEquals(0.5f, TelemetryMath.passThroughAlpha(0.5f), 0f)
-        assertEquals(0.8f, TelemetryMath.passThroughAlpha(1f), 0f)
+        assertEquals(0.8f, DeviceMath.passThroughAlpha(0.8f), 0f)
+        assertEquals(0.5f, DeviceMath.passThroughAlpha(0.5f), 0f)
+        assertEquals(0.8f, DeviceMath.passThroughAlpha(1f), 0f)
     }
 
     @Test
-    fun heatFraction_prefersHeadroomAndFallsBackToBatteryTemp() {
-        assertEquals(0.4f, TelemetryMath.heatFraction(0.4f, 44f), 0f)
-        assertEquals(1f, TelemetryMath.heatFraction(1.3f, 30f), 0f)
-        assertEquals(0.5f, TelemetryMath.heatFraction(null, 35f), 0.0001f)
-        assertEquals(0.5f, TelemetryMath.heatFraction(Float.NaN, 35f), 0.0001f)
-        assertEquals(0f, TelemetryMath.heatFraction(null, 20f), 0f)
-    }
-
-    @Test
-    fun thermalLabel_mapsPlatformStatuses() {
-        assertEquals("Normal", TelemetryMath.thermalLabel(0))
-        assertEquals("Severe", TelemetryMath.thermalLabel(3))
-        assertEquals("Unknown", TelemetryMath.thermalLabel(99))
+    fun heatFraction_spansAnOrdinaryPhonesRange() {
+        assertEquals(0f, DeviceMath.heatFraction(20f), 0f)
+        assertEquals(0.5f, DeviceMath.heatFraction(35f), 0.0001f)
+        assertEquals(1f, DeviceMath.heatFraction(50f), 0f)
     }
 
     @Test

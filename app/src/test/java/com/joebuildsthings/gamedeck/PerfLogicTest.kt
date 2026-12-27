@@ -1,6 +1,6 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.core.perf.FpsMath
+import com.joebuildsthings.gamedeck.core.frames.FrameTimes
 import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
 import org.junit.Assert.assertEquals
@@ -10,6 +10,8 @@ import org.junit.Test
 
 class PerfLogicTest {
 
+    private fun pickFirst(list: String, pkg: String) = FrameTimes.pickLayers(list, pkg).firstOrNull()
+
     @Test
     fun pickLayer_prefersTheGamesSurfaceView() {
         val list = """
@@ -18,8 +20,8 @@ class PerfLogicTest {
             SurfaceView[com.game.x/com.game.x.MainActivity](BLAST)#41
             Background for SurfaceView[com.game.x/com.game.x.MainActivity]#42
         """.trimIndent()
-        assertEquals("SurfaceView[com.game.x/com.game.x.MainActivity](BLAST)#41", FpsMath.pickLayer(list, "com.game.x"))
-        assertNull(FpsMath.pickLayer(list, "com.other"))
+        assertEquals("SurfaceView[com.game.x/com.game.x.MainActivity](BLAST)#41", pickFirst(list, "com.game.x"))
+        assertNull(pickFirst(list, "com.other"))
     }
 
     @Test
@@ -29,7 +31,7 @@ class PerfLogicTest {
             val t = 1_000_000_000L + i * frameNs
             "$t\t$t\t$t"
         }
-        val reading = FpsMath.parseLatency("16666667\n$rows")
+        val reading = FrameTimes.parseLatency("16666667\n$rows")
         assertNotNull(reading)
         assertEquals(60f, reading!!.fps, 1.5f)
         assertEquals(60f, reading.lowFps, 1.5f)
@@ -37,21 +39,21 @@ class PerfLogicTest {
 
     @Test
     fun parseLatency_ignoresPendingFramesAndShortOutput() {
-        assertNull(FpsMath.parseLatency("16666667\n0\t0\t0"))
+        assertNull(FrameTimes.parseLatency("16666667\n0\t0\t0"))
         val pending = "16666667\n1\t9223372036854775807\t1\n2\t9223372036854775807\t2"
-        assertNull(FpsMath.parseLatency(pending))
+        assertNull(FrameTimes.parseLatency(pending))
     }
 
     @Test
     fun parseLatency_reportsZeroWhenTheGameStoppedDrawing() {
         val rows = (0 until 10).joinToString("\n") { i -> val t = 1_000_000_000L + i * 16_666_667L; "$t\t$t\t$t" }
-        val reading = FpsMath.parseLatency("16666667\n$rows", nowNs = 10_000_000_000L)
+        val reading = FrameTimes.parseLatency("16666667\n$rows", nowNs = 10_000_000_000L)
         assertEquals(0f, reading!!.fps, 0f)
     }
 
     @Test
     fun profile_roundTripsThroughItsCompactForm() {
-        val p = GameProfile(focus = true, boost = false, brightnessLock = true, reticle = false)
+        val p = GameProfile(focus = true, brightnessLock = true, reticle = false)
         assertEquals("1010", p.encode())
         assertEquals(p, GameProfile.decode("1010"))
         assertEquals(GameProfile(), GameProfile.decode(null))

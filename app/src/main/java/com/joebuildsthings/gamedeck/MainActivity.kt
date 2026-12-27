@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
@@ -64,21 +65,23 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
+import com.joebuildsthings.gamedeck.core.crash.ExitReasons
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
+import com.joebuildsthings.gamedeck.core.frames.FpsMeter
 import com.joebuildsthings.gamedeck.core.games.AppEntry
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
+import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
-import com.joebuildsthings.gamedeck.core.state.DetectionStatus
-import com.joebuildsthings.gamedeck.core.state.GameDeckState
-import com.joebuildsthings.gamedeck.core.telemetry.TelemetryRepository
+import com.joebuildsthings.gamedeck.core.telemetry.DeviceMonitor
+import com.joebuildsthings.gamedeck.core.telemetry.DeviceReading
 import com.joebuildsthings.gamedeck.core.update.ReleaseInfo
 import com.joebuildsthings.gamedeck.core.update.UpdateChecker
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.overlay.OverlayClient
 import com.joebuildsthings.gamedeck.screens.AddGamesDialog
 import com.joebuildsthings.gamedeck.screens.GameSettingsDialog
 import com.joebuildsthings.gamedeck.screens.LobbyActions
@@ -111,10 +114,12 @@ import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
 import com.joebuildsthings.gamedeck.ui.theme.Warn
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -126,7 +131,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_PLAY = "com.joebuildsthings.gamedeck.PLAY"
-        const val ACTION_SETUP_SHIZUKU = "com.joebuildsthings.gamedeck.SETUP_SHIZUKU"
+        const val ACTION_GAME_SETTINGS = "com.joebuildsthings.gamedeck.GAME_SETTINGS"
+        const val ACTION_SETUP_FPS = "com.joebuildsthings.gamedeck.SETUP_FPS"
         const val ACTION_OPEN_LOGS = "com.joebuildsthings.gamedeck.OPEN_LOGS"
         const val EXTRA_PACKAGE = "package"
         private const val TAG = "GameDeck"
@@ -135,6 +141,12 @@ class MainActivity : ComponentActivity() {
     private var pendingGame: String? = null
     /** Tab the activity was asked to open from outside (widget, sidebar, error notification). */
     val requestedTab = MutableStateFlow<Int?>(null)
+    /** Game whose settings the in game panel asked for. */
+    val requestedGame = MutableStateFlow<String?>(null)
+    /** Whether GameDeck watches for games. Stored; this copy only drives the screen. */
+    val autoDetect = MutableStateFlow(false)
+    private val monitor by lazy { DeviceMonitor(this) }
+    val device = MutableStateFlow(DeviceReading())
 
     // Asked once, the first time a game starts. Everything works either way: without it
     // Android still runs the service, it just hides the notification.
@@ -159,8 +171,28 @@ class MainActivity : ComponentActivity() {
         // A recreated activity has already handled its launch intent.
         if (savedInstanceState == null) {
             handleIntent(intent)
-            lifecycleScope.launch { UpdateChecker.check(applicationContext) }
         }
+        // Everything that is not drawing waits until the first screen is up.
+        Looper.myQueue().addIdleHandler {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { ExitReasons.collect(applicationContext) }
+                if (savedInstanceState == null) UpdateChecker.check(applicationContext)
+            }
+            false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        OverlayClient.connect(this)
+        monitor.start { device.value = it }
+        device.value = monitor.latest
+    }
+
+    override fun onStop() {
+        monitor.stop()
+        OverlayClient.disconnect(this)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -169,24 +201,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * This activity is exported, so any app can send it an intent. A play request is honoured
-     * only for a game in the user's library that can actually be launched.
+     * This activity is exported, so any app can send it an intent. A request about a game is
+     * honoured only for one in the player's library that can actually be launched.
      */
+    private fun withLibraryGame(intent: Intent, block: (String) -> Unit) {
+        val pkg = try {
+            intent.getStringExtra(EXTRA_PACKAGE)
+        } catch (e: RuntimeException) {
+            // Malformed extras from another app fail to unparcel.
+            Log.w(TAG, "Ignoring a request with unreadable extras", e)
+            null
+        } ?: return
+        lifecycleScope.launch {
+            if (isPlayable(pkg)) block(pkg) else Log.w(TAG, "Ignoring a request for a package outside the library")
+        }
+    }
+
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
-            ACTION_PLAY -> {
-                val pkg = try {
-                    intent.getStringExtra(EXTRA_PACKAGE)
-                } catch (e: RuntimeException) {
-                    // Malformed extras from another app fail to unparcel.
-                    Log.w(TAG, "Ignoring a play request with unreadable extras", e)
-                    null
-                } ?: return
-                lifecycleScope.launch {
-                    if (isPlayable(pkg)) startGame(pkg) else Log.w(TAG, "Ignoring a play request for a package outside the library")
-                }
+            ACTION_PLAY -> withLibraryGame(intent) { startGame(it) }
+            ACTION_GAME_SETTINGS -> withLibraryGame(intent) {
+                requestedTab.value = Tab.Lobby.ordinal
+                requestedGame.value = it
             }
-            ACTION_SETUP_SHIZUKU -> requestedTab.value = Tab.Toolbox.ordinal
+            ACTION_SETUP_FPS -> requestedTab.value = Tab.Toolbox.ordinal
             ACTION_OPEN_LOGS -> openLogs()
         }
     }
@@ -199,19 +237,21 @@ class MainActivity : ComponentActivity() {
         Shell.refreshState()
         // Detection switches itself on once both accesses are granted, unless the user turned it off.
         val ready = Settings.canDrawOverlays(this) && UsageAccess.isGranted(this)
-        if (ready && !GameDeckPrefs.isAutoDetectUserOff(this) && !GameDeckState.autoDetect.value) {
-            GameDeckState.setAutoDetect(this, true)
+        if (ready && !GameDeckPrefs.isAutoDetectUserOff(this) && !GameDeckPrefs.isAutoDetect(this)) {
+            GameDeckPrefs.setAutoDetect(this, true)
         }
-        if (ready && GameDeckState.autoDetect.value && !GameDeckState.serviceRunning.value) {
-            commandService(OverlayService.ACTION_START_AUTO, null)
+        autoDetect.value = GameDeckPrefs.isAutoDetect(this)
+        // After the first frame: starting a second process at the same time would slow it down.
+        Looper.myQueue().addIdleHandler {
+            when {
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) -> Unit
+                ready && autoDetect.value -> OverlayClient.watch(this)
+                // A closed overlay left Do Not Disturb or brightness changed: starting it puts them back.
+                !OverlayClient.running.value && Recovery.hasLocalLeftovers(this) -> OverlayClient.stop(this)
+            }
+            false
         }
-    }
-
-    fun commandService(action: String, pkg: String?) {
-        val intent = Intent(this, OverlayService::class.java).setAction(action)
-        if (pkg != null) intent.putExtra(OverlayService.EXTRA_PACKAGE, pkg)
-        runCatching { ContextCompat.startForegroundService(this, intent) }
-            .onFailure { err -> CrashLog.record(this, "MainActivity.commandService", err) }
+        lifecycleScope.launch(Dispatchers.IO) { CrashLog.refresh(applicationContext) }
     }
 
     fun openSettings(intent: Intent) {
@@ -241,21 +281,17 @@ class MainActivity : ComponentActivity() {
     private fun continueLaunch() {
         val pkg = pendingGame ?: return
         pendingGame = null
-        if (Settings.canDrawOverlays(this)) {
-            val auto = GameDeckState.autoDetect.value && UsageAccess.isGranted(this)
-            // With detection on, the service picks the game up itself; otherwise show it directly.
-            commandService(if (auto) OverlayService.ACTION_START_AUTO else OverlayService.ACTION_SHOW, if (auto) null else pkg)
-        }
+        if (Settings.canDrawOverlays(this)) OverlayClient.play(this, pkg)
         runCatching { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }
             .onFailure { err -> CrashLog.record(this, "MainActivity.launchGame", err) }
     }
 
     /** Walks the user through the two accesses detection needs, then switches it on. */
     fun toggleAutoSidebar() {
-        if (GameDeckState.autoDetect.value) {
-            GameDeckState.setAutoDetect(this, false)
+        if (autoDetect.value) {
+            setAutoDetect(false)
             GameDeckPrefs.setAutoDetectUserOff(this, true)
-            commandService(OverlayService.ACTION_STOP, null)
+            OverlayClient.stop(this)
             return
         }
         GameDeckPrefs.setAutoDetectUserOff(this, false)
@@ -263,9 +299,23 @@ class MainActivity : ComponentActivity() {
             !Settings.canDrawOverlays(this) -> openSettings(overlayIntent())
             !UsageAccess.isGranted(this) -> openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             else -> {
-                GameDeckState.setAutoDetect(this, true)
-                commandService(OverlayService.ACTION_START_AUTO, null)
+                setAutoDetect(true)
+                OverlayClient.watch(this)
             }
+        }
+    }
+
+    private fun setAutoDetect(on: Boolean) {
+        GameDeckPrefs.setAutoDetect(this, on)
+        autoDetect.value = on
+    }
+
+    /** Allows GameDeck to read frame times. Needs Shizuku once; after that never again. */
+    fun allowFps(done: () -> Unit) {
+        if (Shell.state.value != ShellState.Ready) return setupShizuku()
+        lifecycleScope.launch {
+            Shell.grantFrameAccess()
+            done()
         }
     }
 
@@ -301,10 +351,10 @@ private fun GameDeckApp(host: MainActivity) {
 
     val games by GameLibrary.games.collectAsState()
     val loading by GameLibrary.loading.collectAsState()
-    val autoDetect by GameDeckState.autoDetect.collectAsState()
-    val handleLeft by GameDeckState.handleLeft.collectAsState()
-    val serviceRunning by GameDeckState.serviceRunning.collectAsState()
-    val detection by GameDeckState.detection.collectAsState()
+    val autoDetect by host.autoDetect.collectAsState()
+    var handleLeft by remember { mutableStateOf(GameDeckPrefs.isHandleLeft(context)) }
+    val serviceRunning by OverlayClient.running.collectAsState()
+    val requestedGame by host.requestedGame.collectAsState()
     val shell by Shell.state.collectAsState()
     val requestedTab by host.requestedTab.collectAsState()
     val errorCount by CrashLog.count.collectAsState()
@@ -328,35 +378,23 @@ private fun GameDeckApp(host: MainActivity) {
 
     LaunchedEffect(resumeTick) {
         GameLibrary.refresh(context)
-        playTime = PlayTime.lastWeek(context)
-        lastSessions = SessionStore.all(context)
-            .groupBy { it.packageName }
-            .mapValues { SessionFormat.summary(it.value.first()) }
+        playTime = withContext(Dispatchers.IO) { PlayTime.lastWeek(context) }
+        lastSessions = SessionStore.latest(context).mapValues { SessionFormat.summary(it.value) }
     }
-    // Live stats only while the lobby is on screen; nothing runs when the app is in the background.
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                try {
-                    TelemetryRepository.sample(context)
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (e: Exception) {
-                    // The last snapshot stays on screen; the next tick tries again.
-                    Log.w("GameDeck", "Lobby stats sample failed", e)
-                }
-                delay(3000L)
-            }
+    LaunchedEffect(requestedGame, games) {
+        val wanted = requestedGame ?: return@LaunchedEffect
+        games.firstOrNull { it.packageName == wanted }?.let {
+            settingsFor = it
+            host.requestedGame.value = null
         }
     }
 
-    // Access checks are Binder calls; they run on resume and on real state changes only, never
-    // on the once a second detection updates, which are merged in afterwards.
-    val access = remember(resumeTick, autoDetect, handleLeft, serviceRunning, shell) {
+    // Access checks are Binder calls; they run on resume and on real state changes only.
+    val toolbox = remember(resumeTick, autoDetect, handleLeft, serviceRunning, shell) {
         ToolboxState(
             autoSidebar = autoDetect,
             serviceRunning = serviceRunning,
-            detection = DetectionStatus(),
+            fpsAllowed = FpsMeter.isAllowed(context),
             overlayAllowed = Settings.canDrawOverlays(context),
             usageAllowed = UsageAccess.isGranted(context),
             focusAllowed = FocusMode.hasAccess(context),
@@ -368,7 +406,6 @@ private fun GameDeckApp(host: MainActivity) {
             version = BuildConfig.VERSION_NAME
         )
     }
-    val toolbox = access.copy(detection = detection)
     val detectionReady = autoDetect && toolbox.overlayAllowed && toolbox.usageAllowed
 
     Column(
@@ -378,6 +415,7 @@ private fun GameDeckApp(host: MainActivity) {
             .windowInsetsPadding(WindowInsets.displayCutout)
     ) {
         TopBar(
+            device = host.device,
             detectionReady = detectionReady,
             onSetupDetection = host::toggleAutoSidebar,
             onAdd = { showAdd = true },
@@ -413,7 +451,11 @@ private fun GameDeckApp(host: MainActivity) {
                         },
                         onBattery = { host.openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
                         onBackground = { host.openSettings(host.appDetailsIntent()) },
-                        onHandleSide = { GameDeckState.setHandleLeft(context, it) },
+                        onFps = { host.allowFps { resumeTick++ } },
+                        onHandleSide = {
+                            GameDeckPrefs.setHandleLeft(context, it)
+                            handleLeft = it
+                        },
                         onSource = { host.openSettings(Intent(Intent.ACTION_VIEW, Uri.parse(SOURCE_URL))) }
                     )
                 )
@@ -453,7 +495,6 @@ private fun GameDeckApp(host: MainActivity) {
     settingsFor?.let { game ->
         GameSettingsDialog(
             game = game,
-            shellReady = shell == ShellState.Ready,
             canWriteSettings = toolbox.writeSettingsAllowed,
             focusAllowed = toolbox.focusAllowed,
             onNeedShizuku = host::setupShizuku,
@@ -479,8 +520,8 @@ private fun DisposableLifecycle(owner: androidx.lifecycle.LifecycleOwner, onResu
 }
 
 @Composable
-private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd: () -> Unit, onToolbox: () -> Unit) {
-    val stats by TelemetryRepository.snapshot.collectAsState()
+private fun TopBar(device: StateFlow<DeviceReading>, detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd: () -> Unit, onToolbox: () -> Unit) {
+    val stats by device.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -500,7 +541,7 @@ private fun TopBar(detectionReady: Boolean, onSetupDetection: () -> Unit, onAdd:
         Spacer(Modifier.width(10.dp))
         Text("${stats.batteryPercent}%", style = NumStyle.Small, color = if (stats.batteryPercent <= 15) Danger else Ok)
         Spacer(Modifier.width(10.dp))
-        Text("${stats.formattedTempC}°C", style = NumStyle.Small, color = TextMid)
+        Text("${stats.batteryTempC}°C", style = NumStyle.Small, color = TextMid)
 
         Spacer(Modifier.weight(1f))
         if (!detectionReady) {

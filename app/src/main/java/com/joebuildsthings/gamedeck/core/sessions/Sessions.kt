@@ -3,8 +3,6 @@ package com.joebuildsthings.gamedeck.core.sessions
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -12,6 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -59,26 +58,27 @@ class SessionRecorder(
     private val label: String,
     private val startMs: Long
 ) {
+    // Samples arrive every second with the panel open and every ten with it closed, so averages
+    // are weighted by the time each sample stands for.
     private var tempSum = 0.0
-    private var tempCount = 0
+    private var tempMs = 0L
     private var peak = 0f
     private var throttledMs = 0L
     private var lastMs = startMs
     private var batteryStart: Int? = null
     private var batteryEnd = 0
     private var fpsSum = 0.0
-    private var fpsCount = 0
     private var fpsMs = 0L
     private var lowest: Float? = null
     private val temps = mutableListOf<Float>()
     private var nextTempAt = startMs
 
     fun add(nowMs: Long, tempC: Float, battery: Int, throttling: Boolean, fps: Float?, lowFps: Float?) {
-        val elapsed = (nowMs - lastMs).coerceIn(0L, 10_000L)
+        val elapsed = (nowMs - lastMs).coerceIn(1L, MAX_GAP_MS)
         lastMs = nowMs
         if (tempC > 0f) {
-            tempSum += tempC
-            tempCount++
+            tempSum += tempC.toDouble() * elapsed
+            tempMs += elapsed
             if (tempC > peak) peak = tempC
             if (nowMs >= nextTempAt && temps.size < MAX_POINTS) {
                 temps += tempC
@@ -89,8 +89,7 @@ class SessionRecorder(
         if (batteryStart == null) batteryStart = battery
         batteryEnd = battery
         if (fps != null && fps > 0f) {
-            fpsSum += fps
-            fpsCount++
+            fpsSum += fps.toDouble() * elapsed
             fpsMs += elapsed
         }
         if (lowFps != null && lowFps > 0f) lowest = minOf(lowest ?: lowFps, lowFps)
@@ -98,20 +97,20 @@ class SessionRecorder(
 
     /** Null when the session was too short to be worth keeping. */
     fun finish(endMs: Long): SessionRecord? {
-        if (endMs - startMs < MIN_SESSION_MS || tempCount == 0) return null
+        if (endMs - startMs < MIN_SESSION_MS || tempMs == 0L) return null
         return SessionRecord(
             packageName = packageName,
             label = label,
             startMs = startMs,
             endMs = endMs,
-            avgTempC = (tempSum / tempCount).toFloat(),
+            avgTempC = (tempSum / tempMs).toFloat(),
             peakTempC = peak,
             throttledMs = throttledMs,
             batteryStart = batteryStart ?: batteryEnd,
             batteryEnd = batteryEnd,
-            avgFps = if (fpsCount > 0) (fpsSum / fpsCount).toFloat() else null,
+            avgFps = if (fpsMs > 0) (fpsSum / fpsMs).toFloat() else null,
             lowFps = lowest,
-            temps = temps.toList(),
+            temps = thin(temps, STORED_POINTS),
             fpsCoverage = (fpsMs.toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
         )
     }
@@ -120,23 +119,35 @@ class SessionRecorder(
         const val MIN_SESSION_MS = 30_000L
         const val TEMP_STEP_MS = 15_000L
         const val MAX_POINTS = 480
+        const val STORED_POINTS = 60
+        private const val MAX_GAP_MS = 30_000L
+
+        /** At most [max] points: the peak of each evenly sized group, so a hot spell never vanishes. */
+        fun thin(values: List<Float>, max: Int): List<Float> {
+            if (values.size <= max) return values.toList()
+            return List(max) { i ->
+                values.subList(i * values.size / max, (i + 1) * values.size / max).max()
+            }
+        }
     }
 }
 
 /**
  * Sessions stored as JSON lines in private storage. Nothing leaves the device.
- * Appends are serialized by a mutex and land through a synced temporary file and an atomic
- * rename, so a crash mid write leaves the previous file intact. Unreadable lines are skipped
- * on read and dropped on the next write.
+ * Only the overlay process writes and only the lobby reads. A save adds one line at the end; the
+ * file is rewritten, through an atomic rename, only once it has grown well past [KEEP]. A line cut
+ * short by a kill is skipped on read and never swallows the next one.
  */
 object SessionStore {
     private const val TAG = "GameDeckSessions"
     private const val FILE = "sessions.jsonl"
     const val KEEP = 300
 
-    private val mutex = Mutex()
+    private const val SLACK = 50
+    private val lock = Any()
 
-    suspend fun append(context: Context, record: SessionRecord): Boolean =
+    /** Blocking, and free of coroutines, because the overlay calls it from its worker thread. */
+    fun append(context: Context, record: SessionRecord): Boolean =
         try {
             append(context.filesDir, record)
             true
@@ -154,18 +165,49 @@ object SessionStore {
             emptyList()
         }
 
-    internal suspend fun append(dir: File, record: SessionRecord) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val file = File(dir, FILE)
-            val kept = readLines(file).filter { fromJson(it) != null }
-            val next = (kept + toJson(record).toString()).takeLast(KEEP)
-            writeAtomically(file, next.joinToString(separator = "\n", postfix = "\n"))
+    /** The newest session of each game, without parsing the older ones. */
+    suspend fun latest(context: Context): Map<String, SessionRecord> =
+        try {
+            withContext(Dispatchers.IO) { latest(context.filesDir) }
+        } catch (e: IOException) {
+            Log.e(TAG, "Reading sessions failed", e)
+            emptyMap()
+        }
+
+    internal fun append(dir: File, record: SessionRecord) = synchronized(lock) {
+        val file = File(dir, FILE)
+        RandomAccessFile(file, "rw").use { out ->
+            val size = out.length()
+            var line = toJson(record).toString() + "\n"
+            if (size > 0) {
+                out.seek(size - 1)
+                if (out.read() != '\n'.code) line = "\n" + line
+            }
+            out.seek(size)
+            out.write(line.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        val lines = readLines(file)
+        if (lines.size > KEEP + SLACK) {
+            val kept = lines.filter { fromJson(it) != null }.takeLast(KEEP)
+            writeAtomically(file, kept.joinToString(separator = "\n", postfix = "\n"))
         }
     }
 
     internal suspend fun all(dir: File): List<SessionRecord> = withContext(Dispatchers.IO) {
         readLines(File(dir, FILE)).mapNotNull { fromJson(it) }.reversed()
     }
+
+    internal fun latest(dir: File): Map<String, SessionRecord> {
+        val found = LinkedHashMap<String, SessionRecord>()
+        for (line in readLines(File(dir, FILE)).asReversed()) {
+            val pkg = PACKAGE.find(line)?.groupValues?.get(1) ?: continue
+            if (pkg !in found) fromJson(line)?.let { found[pkg] = it }
+        }
+        return found
+    }
+
+    private val PACKAGE = Regex("\"pkg\":\"([^\"]+)\"")
 
     private fun readLines(file: File): List<String> =
         if (file.exists()) file.readLines().filter { it.isNotBlank() } else emptyList()

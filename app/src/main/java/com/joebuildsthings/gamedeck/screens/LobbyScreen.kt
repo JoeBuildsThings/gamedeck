@@ -103,14 +103,16 @@ fun LobbyScreen(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.Center
         ) {
+            // Keyed by name alone. With the whole entry as the target, dropping the icons of a hidden
+            // lobby began an animation that could not finish, and kept the processor busy in the game.
             AnimatedContent(
-                targetState = selected,
+                targetState = selected?.packageName,
                 transitionSpec = {
                     (fadeIn(Motion.medium()) + slideInVertically(Motion.medium()) { it / 8 }).togetherWith(fadeOut(Motion.short()))
                 },
-                contentKey = { it?.packageName },
                 label = "title"
-            ) { game ->
+            ) { shown ->
+                val game = games.firstOrNull { it.packageName == shown }
                 Column(horizontalAlignment = Alignment.End) {
                     if (game == null) {
                         Text(

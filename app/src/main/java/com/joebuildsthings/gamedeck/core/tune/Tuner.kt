@@ -3,34 +3,49 @@ package com.joebuildsthings.gamedeck.core.tune
 import android.content.Context
 import android.os.Build
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.shell.Shell
+import com.joebuildsthings.gamedeck.shell.ShellState
 
-/** What came of asking Android to tune a game. */
-enum class TuneResult {
-    /** Android confirmed the values when read back. Resolution changes at the game's next start. */
-    Applied,
-    /** Shizuku is missing, stopped or not yet allowed. */
-    NeedsShizuku,
-    /** Android only tunes apps that declare themselves as games. */
-    NotAGame,
-    /** This Android version has no such setting. */
-    Unsupported,
-    /** The command ran but Android did not keep the values. */
-    Refused
+enum class TuneResult { Applied, NeedsShizuku, NotAGame, Refused }
+
+/** Reads what `cmd game list-configs` prints. Pure, unit tested with the format of Android 14 to 16. */
+object TuneReport {
+    private val CUSTOM = Regex("Game Mode:4,[^\\]]*")
+    private val SCALING = Regex("Scaling:(-?[0-9.]+)")
+    private val FPS = Regex("Fps:([0-9]+)")
+
+    /** True when Android reports exactly [tune] for the game. */
+    fun confirms(report: String, tune: GameTune): Boolean {
+        val custom = CUSTOM.find(report)?.value
+        val scaling = custom?.let { SCALING.find(it) }?.groupValues?.get(1)?.toFloatOrNull()?.takeIf { it > 0f && it < 1f } ?: 1f
+        val fps = custom?.let { FPS.find(it) }?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        return Math.round(scaling * 100) == tune.resolution && fps == tune.frameCap
+    }
 }
 
-/** Applies and remembers a [GameTune] per game. Used by the lobby process only. */
+/**
+ * The two levers a phone without root really has: draw a game with fewer pixels, or hold its frame
+ * rate. Android itself does the work, so nothing of GameDeck runs for it and the setting survives a
+ * restart. Offered from Android 14, where the player's own settings have a mode of their own;
+ * before that the same command depends on what each game declares.
+ */
 object Tuner {
+    val isSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
-    /** Resolution scaling arrived with Android 12. */
-    fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    fun saved(context: Context, packageName: String): GameTune = GameTune.decode(GameDeckPrefs.gameTune(context, packageName))
 
-    /** Frame caps arrived with Android 13. */
-    fun canCapFrames(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-
-    /** What the player last applied to this game. */
-    fun saved(context: Context, packageName: String): GameTune =
-        GameTune.decode(GameDeckPrefs.gameTune(context, packageName))
-
-    /** Applies [tune], reads it back, and saves it only when Android kept it. */
-    suspend fun apply(context: Context, packageName: String, tune: GameTune): TuneResult = TuneResult.Unsupported
+    /** Saved only when Android confirms it. The command prints success even for apps it ignores. */
+    suspend fun apply(context: Context, packageName: String, isGame: Boolean, tune: GameTune): TuneResult {
+        if (!isGame) return TuneResult.NotAGame
+        if (Shell.state.value != ShellState.Ready) return TuneResult.NeedsShizuku
+        val report = Shell.setGameTune(packageName, tune) ?: return TuneResult.Refused
+        if (!TuneReport.confirms(report, tune)) {
+            // Never leave a half applied request behind; nothing is set after this.
+            Shell.setGameTune(packageName, GameTune())
+            GameDeckPrefs.saveGameTune(context, packageName, GameTune().encode())
+            return TuneResult.Refused
+        }
+        GameDeckPrefs.saveGameTune(context, packageName, tune.encode())
+        return TuneResult.Applied
+    }
 }

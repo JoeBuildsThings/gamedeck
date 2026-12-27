@@ -6,9 +6,12 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.DeadObjectException
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.RemoteException
 import android.util.Log
 import com.joebuildsthings.gamedeck.BuildConfig
+import com.joebuildsthings.gamedeck.core.tune.GameTune
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,13 +24,11 @@ import rikka.shizuku.Shizuku
 
 enum class ShellState { NotInstalled, NotRunning, NeedsPermission, Ready }
 
-/** A successful setting read. [value] is null when the key is unset on the device. */
-data class SettingValue(val value: String?)
-
 /**
  * Client side of the Shizuku bridge. Shizuku gives an app the same privileges as `adb shell`
- * without root, which real FPS readings and Boost need. The privileged process is started
- * only while a caller needs it and torn down with [unbind], so it holds no memory while idle.
+ * without root. GameDeck needs it for a few seconds only: once to allow frame times, and when the
+ * player changes a game's resolution or frame cap. The privileged process ends by itself shortly
+ * after the last call. Runs in the lobby process; nothing here is used while a game runs.
  * Every method returns null or false when Shizuku is missing or the call fails.
  */
 object Shell {
@@ -36,6 +37,9 @@ object Shell {
     private const val REQUEST_CODE = 4210
     private const val BIND_WAIT_STEPS = 30
     private const val BIND_WAIT_MS = 100L
+    private const val LINGER_MS = 5_000L
+    /** Raise it with every change to IShellService, or Shizuku may hand back an old process. */
+    private const val SERVICE_VERSION = 100
 
     private val _state = MutableStateFlow(ShellState.NotInstalled)
     val state: StateFlow<ShellState> = _state.asStateFlow()
@@ -62,7 +66,7 @@ object Shell {
             .daemon(false)
             .processNameSuffix("shell")
             .debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE)
+            .version(SERVICE_VERSION)
     }
 
     fun init(context: Context) {
@@ -113,9 +117,14 @@ object Shell {
         }
     }
 
-    /** Null when the read failed, which callers must not confuse with an unset key. */
-    suspend fun getSystemSetting(key: String): SettingValue? =
-        call("getSystemSetting") { SettingValue(it.getSystemSetting(key)) }
+    suspend fun grantFrameAccess(): Boolean = call("grantFrameAccess") { it.grantFrameAccess() } == true
+
+    /** What Android reports for the game afterwards, or null when the call failed. */
+    suspend fun setGameTune(packageName: String, tune: GameTune): String? =
+        call("setGameTune") { it.setGameTune(packageName, tune.resolution, tune.frameCap) }
+
+    suspend fun resetGameMode(packageName: String): Boolean =
+        call("resetGameMode") { it.resetGameMode(packageName) } == true
 
     suspend fun putSystemSetting(key: String, value: String): Boolean =
         call("putSystemSetting") { it.putSystemSetting(key, value) } == true
@@ -123,33 +132,33 @@ object Shell {
     suspend fun deleteSystemSetting(key: String): Boolean =
         call("deleteSystemSetting") { it.deleteSystemSetting(key) } == true
 
-    suspend fun setGameMode(mode: String, packageName: String): Boolean =
-        call("setGameMode") { it.setGameMode(mode, packageName) } == true
+    private val main = Handler(Looper.getMainLooper())
+    private val release = Runnable { if (mutex.tryLock()) try { unbind() } finally { mutex.unlock() } }
 
-    suspend fun killCachedApps(): Boolean = call("killCachedApps") { it.killCachedApps() } == true
-
-    suspend fun listSurfaceFlingerLayers(): String? = call("listSurfaceFlingerLayers") { it.listSurfaceFlingerLayers() }
-
-    suspend fun getSurfaceFlingerLatency(layer: String): String? =
-        call("getSurfaceFlingerLatency") { it.getSurfaceFlingerLatency(layer) }
-
-    /** Stops the privileged process once no call is in flight. The next call starts it again. */
-    suspend fun unbind() = mutex.withLock {
-        withContext(Dispatchers.Main) {
-            if (service == null && !binding) return@withContext
-            service = null
-            binding = false
-            if (_state.value == ShellState.Ready) {
-                try {
-                    Shizuku.unbindUserService(args, connection, true)
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Unbinding the shell service failed", e)
-                }
-            }
+    /** Stops the privileged process. The next call starts it again. */
+    private fun unbind() {
+        if (service == null && !binding) return
+        service = null
+        binding = false
+        if (_state.value != ShellState.Ready) return
+        try {
+            Shizuku.unbindUserService(args, connection, true)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Unbinding the shell service failed", e)
         }
     }
 
     private suspend fun <T> call(name: String, block: (IShellService) -> T): T? {
+        main.removeCallbacks(release)
+        try {
+            return run(name, block)
+        } finally {
+            main.removeCallbacks(release)
+            main.postDelayed(release, LINGER_MS)
+        }
+    }
+
+    private suspend fun <T> run(name: String, block: (IShellService) -> T): T? {
         if (_state.value != ShellState.Ready) return null
         val svc = awaitService() ?: return null
         return withContext(Dispatchers.IO) {

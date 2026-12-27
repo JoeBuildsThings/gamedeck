@@ -3,6 +3,8 @@ package com.joebuildsthings.gamedeck.shell
 import android.content.Context
 import android.os.Binder
 import android.util.Log
+import com.joebuildsthings.gamedeck.BuildConfig
+import com.joebuildsthings.gamedeck.core.tune.GameTune
 import kotlin.system.exitProcess
 
 /**
@@ -12,36 +14,39 @@ import kotlin.system.exitProcess
  * Trust boundary: only GameDeck's own uid may call it, every argument is validated by
  * [ShellPolicy], and each method runs one fixed native command without a shell.
  */
-class ShellService private constructor(private val callerUid: Int) : IShellService.Stub() {
+class ShellService private constructor(private val callerUid: Int, private val ownPackage: String) : IShellService.Stub() {
 
     /** Shizuku 13 and newer pass GameDeck's package context, which carries its uid. */
-    constructor(context: Context) : this(context.applicationInfo.uid)
+    constructor(context: Context) : this(context.applicationInfo.uid, BuildConfig.APPLICATION_ID)
 
     /** Older Shizuku servers pass no context; without a known caller every call is refused. */
-    constructor() : this(UNKNOWN_UID)
+    constructor() : this(UNKNOWN_UID, BuildConfig.APPLICATION_ID)
 
     override fun destroy() {
         exitProcess(0)
     }
 
-    override fun getSystemSetting(key: String?): String? =
-        ShellPolicy.parseSetting(execute(ShellPolicy.getSetting(key)).output)
+    override fun grantFrameAccess(): Boolean = execute(ShellPolicy.grantFrameAccess(ownPackage)).ok
+
+    /** Always starts from a clean slate, so what Android reports afterwards is exactly this request. */
+    override fun setGameTune(packageName: String?, resolution: Int, frameCap: Int): String {
+        val set = if (resolution == GameTune.FULL && frameCap == GameTune.NO_CAP) null else ShellPolicy.setGame(packageName, resolution, frameCap)
+        resetGameMode(packageName)
+        if (set != null) execute(set)
+        return execute(ShellPolicy.readGame(packageName)).output
+    }
+
+    override fun resetGameMode(packageName: String?): Boolean {
+        // Android 12 knows no reset; there the mode alone is what GameDeck had changed.
+        execute(ShellPolicy.resetGame(packageName))
+        return execute(ShellPolicy.standardGameMode(packageName)).ok
+    }
 
     override fun putSystemSetting(key: String?, value: String?): Boolean =
         execute(ShellPolicy.putSetting(key, value)).ok
 
     override fun deleteSystemSetting(key: String?): Boolean =
         execute(ShellPolicy.deleteSetting(key)).ok
-
-    override fun setGameMode(mode: String?, packageName: String?): Boolean =
-        execute(ShellPolicy.gameMode(mode, packageName)).ok
-
-    override fun killCachedApps(): Boolean = execute(ShellPolicy.killCachedApps()).ok
-
-    override fun listSurfaceFlingerLayers(): String = execute(ShellPolicy.listLayers()).output
-
-    override fun getSurfaceFlingerLatency(layer: String?): String =
-        execute(ShellPolicy.layerLatency(layer)).output
 
     /** [argv] is built, and so validated, by ShellPolicy before this runs. */
     private fun execute(argv: List<String>): ProcessResult {

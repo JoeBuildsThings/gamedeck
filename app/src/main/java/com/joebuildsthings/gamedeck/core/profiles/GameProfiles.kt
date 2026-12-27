@@ -6,17 +6,16 @@ import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 /** What GameDeck turns on automatically when this game opens. */
 data class GameProfile(
     val focus: Boolean = false,
-    val boost: Boolean = false,
     val brightnessLock: Boolean = false,
     val reticle: Boolean = false
 ) {
-    /** Compact storage form, e.g. "1010". Pure, unit tested. */
-    fun encode(): String = listOf(focus, boost, brightnessLock, reticle).joinToString("") { if (it) "1" else "0" }
+    /** Compact storage form, e.g. "1010". The second place held Boost and stays empty. Pure, unit tested. */
+    fun encode(): String = listOf(focus, false, brightnessLock, reticle).joinToString("") { if (it) "1" else "0" }
 
     companion object {
         fun decode(raw: String?): GameProfile {
             val c = raw.orEmpty().padEnd(4, '0')
-            return GameProfile(c[0] == '1', c[1] == '1', c[2] == '1', c[3] == '1')
+            return GameProfile(c[0] == '1', c[2] == '1', c[3] == '1')
         }
     }
 }

@@ -1,17 +1,18 @@
 package com.joebuildsthings.gamedeck.shell
 
+import com.joebuildsthings.gamedeck.core.tune.GameTune
+
 /**
  * The whole privileged surface, as data. Pure Kotlin so every rule is unit tested.
  *
  * Every argument that crosses the Binder boundary is untrusted. Each `require` function
  * either returns a canonical value or throws [IllegalArgumentException], which Binder carries
  * back to the caller. Commands are built as fixed argument arrays for native binaries
- * (`cmd`, `dumpsys`); nothing is ever passed to a shell interpreter, so quoting and
+ * (`cmd`); nothing is ever passed to a shell interpreter, so quoting and
  * metacharacters have no meaning.
  */
 object ShellPolicy {
     const val CMD = "/system/bin/cmd"
-    const val DUMPSYS = "/system/bin/dumpsys"
 
     /** Keeps every reply far below the 1 MB Binder transaction buffer. */
     const val MAX_OUTPUT_BYTES = 256 * 1024
@@ -21,15 +22,10 @@ object ShellPolicy {
     const val PEAK_REFRESH_RATE = "peak_refresh_rate"
     val SETTING_KEYS = setOf(MIN_REFRESH_RATE, PEAK_REFRESH_RATE)
 
-    const val MODE_PERFORMANCE = "performance"
-    const val MODE_STANDARD = "standard"
-    val GAME_MODES = setOf(MODE_PERFORMANCE, MODE_STANDARD)
-
     const val MIN_RATE_HZ = 30f
     const val MAX_RATE_HZ = 240f
 
     private const val MAX_PACKAGE_LENGTH = 255
-    private const val MAX_LAYER_LENGTH = 512
     private val PACKAGE_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
 
     fun requireKey(key: String?): String {
@@ -44,11 +40,6 @@ object ShellPolicy {
         return rate.toString()
     }
 
-    fun requireMode(mode: String?): String {
-        require(mode != null && mode in GAME_MODES) { "Game mode is not allowed" }
-        return mode
-    }
-
     /** ASCII letters, digits, dots and underscores only, in Java package form. */
     fun requirePackage(packageName: String?): String {
         require(
@@ -59,36 +50,34 @@ object ShellPolicy {
         return packageName
     }
 
-    /**
-     * SurfaceFlinger layer names legitimately contain spaces, brackets, slashes and '#'.
-     * They travel as one argument, so only control characters and null bytes are refused.
-     */
-    fun requireLayer(layer: String?): String {
-        require(
-            !layer.isNullOrEmpty() &&
-                layer.length <= MAX_LAYER_LENGTH &&
-                layer.none { it.code < 0x20 || it.code == 0x7F }
-        ) { "Layer name is not valid" }
-        return layer
-    }
-
-    fun getSetting(key: String?) = listOf(CMD, "settings", "get", "system", requireKey(key))
-
     fun putSetting(key: String?, value: String?) =
         listOf(CMD, "settings", "put", "system", requireKey(key), requireRate(value))
 
     fun deleteSetting(key: String?) = listOf(CMD, "settings", "delete", "system", requireKey(key))
 
-    fun gameMode(mode: String?, packageName: String?) =
-        listOf(CMD, "game", "mode", requireMode(mode), requirePackage(packageName))
+    /** The package is GameDeck's own, taken from the service's context and never from a caller. */
+    fun grantFrameAccess(ownPackage: String) =
+        listOf(CMD, "package", "grant", requirePackage(ownPackage), "android.permission.DUMP")
 
-    fun killCachedApps() = listOf(CMD, "activity", "kill-all")
+    fun resetGame(packageName: String?) = listOf(CMD, "game", "reset", requirePackage(packageName))
 
-    fun listLayers() = listOf(DUMPSYS, "SurfaceFlinger", "--list")
+    fun standardGameMode(packageName: String?) = listOf(CMD, "game", "mode", "standard", requirePackage(packageName))
 
-    fun layerLatency(layer: String?) = listOf(DUMPSYS, "SurfaceFlinger", "--latency", requireLayer(layer))
+    /**
+     * Android 14 and newer. Options that stay at their default are left out: there
+     * "disable" ends in a NumberFormatException instead of a reset.
+     */
+    fun setGame(packageName: String?, resolution: Int, frameCap: Int): List<String> {
+        require(resolution in GameTune.RESOLUTIONS && frameCap in GameTune.FRAME_CAPS) { "Game settings are not allowed" }
+        val tune = GameTune(resolution, frameCap)
+        require(!tune.isDefault) { "Nothing to set" }
+        return buildList {
+            add(CMD); add("game"); add("set")
+            if (resolution != GameTune.FULL) { add("--downscale"); add(tune.ratio) }
+            if (frameCap != GameTune.NO_CAP) { add("--fps"); add(frameCap.toString()) }
+            add(requirePackage(packageName))
+        }
+    }
 
-    /** `settings get` prints the literal word "null" for an unset key. */
-    fun parseSetting(output: String): String? =
-        output.trim().takeUnless { it.isEmpty() || it == "null" }
+    fun readGame(packageName: String?) = listOf(CMD, "game", "list-configs", requirePackage(packageName))
 }

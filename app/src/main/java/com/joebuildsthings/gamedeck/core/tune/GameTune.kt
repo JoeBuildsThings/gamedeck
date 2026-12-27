@@ -12,6 +12,9 @@ data class GameTune(
 ) {
     val isDefault: Boolean get() = resolution == FULL && frameCap == NO_CAP
 
+    /** The form Android expects: "0.7", or "0.55". */
+    val ratio: String get() = if (resolution % 10 == 0) "0.${resolution / 10}" else "0.$resolution"
+
     /** Compact storage form, such as "70/60". */
     fun encode(): String = "$resolution/$frameCap"
 

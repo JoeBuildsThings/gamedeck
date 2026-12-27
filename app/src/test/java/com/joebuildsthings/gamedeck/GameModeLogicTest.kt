@@ -2,7 +2,7 @@ package com.joebuildsthings.gamedeck
 
 import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
-import com.joebuildsthings.gamedeck.core.state.Stopwatch
+import com.joebuildsthings.gamedeck.core.tools.Stopwatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,15 +42,15 @@ class GameModeLogicTest {
 
     @Test
     fun stopwatch_accumulatesAcrossPauses() {
-        Stopwatch.reset()
-        Stopwatch.toggle(1_000)
-        assertEquals(500L, Stopwatch.elapsedMs(1_500))
-        Stopwatch.toggle(2_000)
-        assertFalse(Stopwatch.running.value)
-        assertEquals(1_000L, Stopwatch.elapsedMs(9_000))
-        Stopwatch.toggle(10_000)
-        assertEquals(1_250L, Stopwatch.elapsedMs(10_250))
-        Stopwatch.reset()
-        assertEquals(0L, Stopwatch.elapsedMs(20_000))
+        val w = Stopwatch()
+        w.toggle(1_000)
+        assertEquals(500L, w.elapsedMs(1_500))
+        w.toggle(2_000)
+        assertFalse(w.running)
+        assertEquals(1_000L, w.elapsedMs(9_000))
+        w.toggle(10_000)
+        assertEquals(1_250L, w.elapsedMs(10_250))
+        w.reset()
+        assertEquals(0L, w.elapsedMs(20_000))
     }
 }

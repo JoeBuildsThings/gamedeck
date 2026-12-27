@@ -3,6 +3,7 @@ package com.joebuildsthings.gamedeck
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecord
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -48,34 +49,34 @@ class SessionStoreTest {
     }
 
     @Test
-    fun corruptLinesAreSkippedAndDroppedOnTheNextWrite() = runBlocking {
+    fun corruptLinesAreSkippedAndNeverSwallowTheNextRecord() = runBlocking {
         val dir = tmp.root
         SessionStore.append(dir, record(1))
         val file = File(dir, "sessions.jsonl")
         file.appendText("{\"pkg\":\"cut short\n")
         file.appendText("not json at all\n")
-        file.appendText("{\"pkg\":\"x\",\"start\":\"soon\"}\n")
+        // The last line was cut short by a kill, with no line break after it.
+        file.appendText("{\"pkg\":\"x\",\"start\":\"so")
         assertEquals(1, SessionStore.all(dir).size)
 
         SessionStore.append(dir, record(2))
-        assertEquals(2, file.readLines().count { it.isNotBlank() })
         assertEquals(2, SessionStore.all(dir).size)
     }
 
     @Test
     fun concurrentAppendsAreNotLost() = runBlocking {
         val dir = tmp.root
-        (1..40).map { i -> async { SessionStore.append(dir, record(i)) } }.awaitAll()
+        (1..40).map { i -> async(Dispatchers.IO) { SessionStore.append(dir, record(i)) } }.awaitAll()
         assertEquals(40, SessionStore.all(dir).size)
     }
 
     @Test
     fun keepsOnlyTheNewestRecords() = runBlocking {
         val dir = tmp.root
-        repeat(SessionStore.KEEP + 5) { SessionStore.append(dir, record(it)) }
+        repeat(SessionStore.KEEP + 51) { SessionStore.append(dir, record(it)) }
         val all = SessionStore.all(dir)
         assertEquals(SessionStore.KEEP, all.size)
-        assertEquals("com.game.n${SessionStore.KEEP + 4}", all.first().packageName)
+        assertEquals("com.game.n${SessionStore.KEEP + 50}", all.first().packageName)
     }
 
     @Test
@@ -101,5 +102,35 @@ class SessionStoreTest {
         val record = r.finish(120_000L)!!
         assertEquals(0.5f, record.fpsCoverage, 0.02f)
         assertTrue(record.reportedAvgFps != null)
+    }
+
+    @Test
+    fun latestKeepsTheNewestSessionOfEachGame() {
+        val dir = tmp.root
+        SessionStore.append(dir, record(1))
+        SessionStore.append(dir, record(2))
+        SessionStore.append(dir, record(1).copy(peakTempC = 44f))
+        val latest = SessionStore.latest(dir)
+        assertEquals(setOf("com.game.n1", "com.game.n2"), latest.keys)
+        assertEquals(44f, latest.getValue("com.game.n1").peakTempC, 0f)
+    }
+
+    @Test
+    fun averagesWeighEachSampleByTheTimeItStandsFor() {
+        val r = SessionRecorder("com.game", "Game", startMs = 0L)
+        for (t in 5..100 step 5) r.add(t * 1000L, 30f, 90, false, 30f, null)
+        for (t in 101..200) r.add(t * 1000L, 40f, 90, false, 60f, null)
+        val record = r.finish(200_000L)!!
+        assertEquals(35f, record.avgTempC, 0.1f)
+        assertEquals(45f, record.avgFps!!, 0.2f)
+    }
+
+    @Test
+    fun thinningKeepsThePeak() {
+        val hot = List(480) { if (it == 333) 47f else 36f }
+        val thin = SessionRecorder.thin(hot, 60)
+        assertEquals(60, thin.size)
+        assertEquals(47f, thin.max(), 0f)
+        assertEquals(listOf(1f, 2f), SessionRecorder.thin(listOf(1f, 2f), 60))
     }
 }
