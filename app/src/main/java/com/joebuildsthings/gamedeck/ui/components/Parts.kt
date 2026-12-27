@@ -323,7 +323,7 @@ fun SmallButton(text: String, modifier: Modifier = Modifier, lit: Boolean = fals
 
 /** A standing bar with its value beside it, as on the in game panel. */
 @Composable
-fun Meter(name: String, value: String, level: Float, hot: Boolean = false, modifier: Modifier = Modifier) {
+fun Meter(name: String, value: String, level: Float, modifier: Modifier = Modifier, hot: Boolean = false) {
     val filled by animateFloatAsState(level.coerceIn(0f, 1f), Motion.medium(), label = name)
     val top by animateColorAsState(if (hot) Color(0xFFFF7A2E) else Color(0xFFD6D8DA), Motion.medium(), label = "heat")
     Row(modifier.height(74.dp), verticalAlignment = Alignment.Bottom) {

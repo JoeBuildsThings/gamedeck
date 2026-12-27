@@ -68,7 +68,14 @@ class ShellReceiver : BroadcastReceiver() {
 
     private suspend fun endBoost(context: Context) {
         val old = GameDeckPrefs.restoreCpu(context) ?: return
-        if (Shell.awaitReady(WAIT_MS) && Shell.restoreCpu(old)) GameDeckPrefs.clearRestoreCpu(context)
+        if (!Shell.awaitReady(WAIT_MS)) return
+        // A phone that is still busy closing the game may need a second try. The snapshot stays until one works.
+        repeat(2) {
+            if (Shell.restoreCpu(old)) {
+                GameDeckPrefs.clearRestoreCpu(context)
+                return
+            }
+        }
     }
 
     private suspend fun tune(context: Context, intent: Intent) {
