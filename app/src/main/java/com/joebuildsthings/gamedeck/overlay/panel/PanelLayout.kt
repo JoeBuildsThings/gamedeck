@@ -2,41 +2,44 @@ package com.joebuildsthings.gamedeck.overlay.panel
 
 /** One place for every panel measurement, in dp. Pure, unit tested. */
 object PanelLayout {
-    const val WIDTH = 312f
-    const val PADDING = 7f
-    const val GAP = 5f
-    const val FPS_WIDTH = 138f
-    const val TILE_HEIGHT = 66f
-    const val BUTTON_HEIGHT = 50f
-    const val PANEL_RADIUS = 22f
-    const val TILE_RADIUS = 16f
-    const val BUTTONS = 6
-    const val HEIGHT = PADDING * 2 + TILE_HEIGHT * 2 + GAP * 2 + BUTTON_HEIGHT
+    const val WIDTH = 330f
+    const val HEIGHT = 346f
+    const val RAIL = 78f
+    const val CUT = 16f
+    private const val LEFT = 92f
+    private const val RIGHT = 318f
+    private const val TILE_STEP = 61f
+    private const val ROW = 44f
+    const val TILES = 4
+    const val PAGES = 4
 
     data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
         val width: Float get() = right - left
         val height: Float get() = bottom - top
     }
 
-    val fps = Box(PADDING, PADDING, PADDING + FPS_WIDTH, PADDING + TILE_HEIGHT * 2 + GAP)
+    val header = Box(LEFT, 4f, RIGHT, 28f)
 
-    /** The four readings, row by row. */
-    fun reading(index: Int): Box {
-        val start = fps.right + GAP
-        val width = (WIDTH - PADDING - start - GAP) / 2
-        val left = start + (index % 2) * (width + GAP)
-        val top = PADDING + (index / 2) * (TILE_HEIGHT + GAP)
-        return Box(left, top, left + width, top + TILE_HEIGHT)
+    fun rail(index: Int): Box = Box(0f, 8f + index * 82f, RAIL, 8f + (index + 1) * 82f)
+
+    /** Touch areas meet halfway, so there is nothing to miss between two tools. */
+    fun tile(index: Int): Box {
+        val left = 116f - TILE_STEP / 2 + index * TILE_STEP
+        return Box(left, 28f, left + TILE_STEP, 100f)
     }
 
-    /**
-     * Buttons own the space around them too: each touch area reaches halfway into the gaps, so
-     * there is nothing to miss between two of them.
-     */
-    fun button(index: Int): Box {
-        val step = (WIDTH - PADDING * 2 + GAP) / BUTTONS
-        val left = PADDING - GAP / 2 + index * step
-        val top = fps.bottom + GAP / 2
-        return Box(left, top, left + step, top + BUTTON_HEIGHT + GAP)
-    }
+    val maxFps = Box(LEFT, 106f, RIGHT, 160f)
+    val live = Box(LEFT, 164f, RIGHT, 284f)
+    val bottomRow = Box(LEFT, 294f, RIGHT, 294f + ROW)
+
+    val resolution = Box(LEFT, 34f, RIGHT, 88f)
+    val maxFpsAlone = Box(LEFT, 100f, RIGHT, 154f)
+    val facts = Box(LEFT, 170f, RIGHT, 260f)
+
+    fun row(index: Int): Box = Box(LEFT, 34f + index * ROW, RIGHT, 34f + (index + 1) * ROW)
+
+    val history = Box(LEFT, 34f, RIGHT, 334f)
+
+    /** Shrinks the panel on screens that are lower than it is tall. */
+    fun scale(screenHeightDp: Float): Float = ((screenHeightDp - 8f) / HEIGHT).coerceIn(0.6f, 1f)
 }

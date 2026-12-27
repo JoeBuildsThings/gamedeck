@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
+import com.joebuildsthings.gamedeck.core.perf.BatterySaver
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.shell.Shell
@@ -17,11 +18,13 @@ object Recovery {
     fun restoreLocalSettings(context: Context) {
         FocusMode.recoverStale(context)
         BrightnessLock.recoverStale(context)
+        BatterySaver.recoverStale(context)
     }
 
-    /** True when Do Not Disturb or brightness still waits to be put back. */
+    /** True when a setting the overlay changed still waits to be put back. */
     fun hasLocalLeftovers(context: Context): Boolean =
-        GameDeckPrefs.restoreDnd(context) != null || GameDeckPrefs.restoreBrightness(context) != null
+        GameDeckPrefs.restoreDnd(context) != null || GameDeckPrefs.restoreBrightness(context) != null ||
+            GameDeckPrefs.restoreBatterySaver(context)
 
     /**
      * Versions up to 0.7.1 forced the highest refresh rate and a game mode, and may have been killed

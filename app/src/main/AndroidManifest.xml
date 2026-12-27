@@ -24,6 +24,12 @@
         android:name="android.permission.DUMP"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Used for one thing: holding battery saver off while a game runs. Also granted once by the
+         player through Shizuku or adb. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -70,6 +76,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Detects when a user selected game is in front and shows an in game sidebar with device stats and game tools." />
         </service>
+
+        <!-- Does the overlay's Shizuku work in the lobby process, so the overlay stays small. -->
+        <receiver
+            android:name=".shell.ShellReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".BootReceiver"

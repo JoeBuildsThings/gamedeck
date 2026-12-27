@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -43,19 +44,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joebuildsthings.gamedeck.CrashEntry
 import com.joebuildsthings.gamedeck.CrashLog
-import com.joebuildsthings.gamedeck.ui.components.Glyph
-import com.joebuildsthings.gamedeck.ui.components.GlyphIcon
-import com.joebuildsthings.gamedeck.ui.components.Panel
-import com.joebuildsthings.gamedeck.ui.components.SectionLabel
+import com.joebuildsthings.gamedeck.ui.components.Mark
+import com.joebuildsthings.gamedeck.ui.components.SmallButton
 import com.joebuildsthings.gamedeck.ui.components.Text
-import com.joebuildsthings.gamedeck.ui.components.rememberCutCorner
-import com.joebuildsthings.gamedeck.ui.theme.BlueText
-import com.joebuildsthings.gamedeck.ui.theme.Carbon700
-import com.joebuildsthings.gamedeck.ui.theme.Carbon800
+import com.joebuildsthings.gamedeck.ui.icons.Icon
+import com.joebuildsthings.gamedeck.ui.theme.Black
 import com.joebuildsthings.gamedeck.ui.theme.Danger
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
-import com.joebuildsthings.gamedeck.ui.theme.Mono
 import com.joebuildsthings.gamedeck.ui.theme.NumStyle
+import com.joebuildsthings.gamedeck.ui.theme.Surface
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
@@ -78,7 +75,7 @@ private const val RENDER_LIMIT = 20_000
 
 /** Every saved crash and caught error, newest first, ready to copy or share. */
 @Composable
-fun LogsScreen() {
+fun LogsPane(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -107,13 +104,13 @@ fun LogsScreen() {
 
     val list = entries
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 8.dp),
+        modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel(if (list.isNullOrEmpty()) "Error logs" else "Error logs (${list.size})", Modifier.weight(1f))
+            Text(if (list.isNullOrEmpty()) "" else "${list.size} saved", color = TextMid, modifier = Modifier.weight(1f))
             if (!list.isNullOrEmpty()) {
-                HeaderAction(if (copiedAll) "Copied" else "Copy all", BlueText) {
+                HeaderAction(if (copiedAll) "Copied" else "Copy all", TextHigh) {
                     copyText(clipboard, joinAll(list))
                     copiedAll = true
                 }
@@ -131,15 +128,7 @@ fun LogsScreen() {
         }
         when {
             list == null -> Unit
-            list.isEmpty() -> Panel(Modifier.fillMaxWidth()) {
-                Text("No errors recorded", style = GameDeckTheme.type.titleMedium, color = TextHigh)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Crashes and caught errors show up here with recent logcat",
-                    style = GameDeckTheme.type.bodyMedium,
-                    color = TextMid
-                )
-            }
+            list.isEmpty() -> Text("No errors", color = TextMid)
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -160,18 +149,7 @@ fun LogsScreen() {
 }
 
 @Composable
-private fun HeaderAction(label: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
-    Text(
-        label,
-        style = GameDeckTheme.type.labelLarge,
-        color = color,
-        modifier = Modifier
-            .clip(rememberCutCorner(6.dp))
-            .background(Carbon800)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    )
-}
+private fun HeaderAction(label: String, color: Color, onClick: () -> Unit) = SmallButton(label, color = color, onClick = onClick)
 
 @Composable
 private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit) {
@@ -186,7 +164,7 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
     val headline = remember(entry.fileName) { entry.firstErrorLine }
     val shown = remember(entry.fileName, entry.text.length) { entry.text.take(RENDER_LIMIT) }
     val cut = entry.text.length > RENDER_LIMIT
-    Panel(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+    Column(Modifier.fillMaxWidth().background(Surface)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -196,11 +174,11 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(time, style = NumStyle.Small, color = TextMid)
+                    Text(time, style = NumStyle.Medium, color = TextMid)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         entry.source,
-                        style = GameDeckTheme.type.labelMedium,
+                        style = GameDeckTheme.type.label,
                         color = if (entry.source.startsWith("UNCAUGHT")) Danger else Warn,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -208,14 +186,14 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
                 }
                 Text(
                     headline,
-                    style = GameDeckTheme.type.bodyMedium,
+                    style = GameDeckTheme.type.label,
                     color = TextHigh,
                     maxLines = if (open) 4 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(12.dp))
-            GlyphIcon(Glyph.Chevron, TextMid, Modifier.rotate(if (open) 90f else 0f), size = 18.dp)
+            Mark(Icon.CHEVRON, 16.dp, TextMid, Modifier.rotate(if (open) 90f else 0f))
         }
         if (open) {
             Box(
@@ -223,13 +201,12 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
                     .padding(horizontal = 12.dp)
                     .fillMaxWidth()
                     .heightIn(max = 320.dp)
-                    .clip(rememberCutCorner(6.dp))
-                    .background(Carbon700)
+                    .background(Black)
                     .verticalScroll(rememberScrollState())
                     .padding(10.dp)
             ) {
                 SelectionContainer {
-                    Text(shown, fontFamily = Mono, fontSize = 11.sp, lineHeight = 15.sp, color = TextLow)
+                    Text(shown, style = GameDeckTheme.type.log, color = TextLow)
                 }
             }
             Row(
@@ -240,15 +217,15 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
                 if (cut) {
                     Text(
                         "Showing the first 20,000 characters. Copy for full log",
-                        style = GameDeckTheme.type.labelSmall,
+                        style = GameDeckTheme.type.small,
                         color = TextLow,
                         modifier = Modifier.weight(1f).padding(start = 12.dp)
                     )
                 }
                 Text(
                     if (copied) "Copied" else "Copy",
-                    style = GameDeckTheme.type.labelLarge,
-                    color = BlueText,
+                    style = GameDeckTheme.type.label,
+                    color = TextHigh,
                     modifier = Modifier
                         .clickable {
                             onCopy()
@@ -258,8 +235,8 @@ private fun EntryCard(entry: CrashEntry, open: Boolean, onToggle: () -> Unit, on
                 )
                 Text(
                     "Share",
-                    style = GameDeckTheme.type.labelLarge,
-                    color = BlueText,
+                    style = GameDeckTheme.type.label,
+                    color = TextHigh,
                     modifier = Modifier.clickable(onClick = onShare).padding(12.dp)
                 )
             }

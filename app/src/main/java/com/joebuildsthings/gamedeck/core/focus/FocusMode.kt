@@ -2,6 +2,7 @@ package com.joebuildsthings.gamedeck.core.focus
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.joebuildsthings.gamedeck.core.recovery.RestoreRules
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
@@ -13,6 +14,8 @@ import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
  */
 object FocusMode {
     private const val TAG = "GameDeckFocus"
+    private const val CHECKS = 40
+    private const val CHECK_MS = 50L
 
     /** True while this process holds the setting. Only the overlay process ever does. */
     @Volatile
@@ -33,7 +36,7 @@ object FocusMode {
         return try {
             nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
             active = true
-            true
+            isOn(nm).also { if (!it) disable(context) }
         } catch (e: SecurityException) {
             Log.w(TAG, "Do Not Disturb access was revoked", e)
             false
@@ -49,6 +52,16 @@ object FocusMode {
     /** Puts back a filter left behind by a process kill. */
     fun recoverStale(context: Context) {
         if (RestoreRules.isStale(active, GameDeckPrefs.restoreDnd(context) != null)) disable(context)
+    }
+
+    /** Android applies the change on its own thread, so it is given a moment. Worker thread only. */
+    private fun isOn(nm: NotificationManager): Boolean {
+        repeat(CHECKS) {
+            if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return true
+            SystemClock.sleep(CHECK_MS)
+        }
+        Log.w(TAG, "Android accepted Do Not Disturb but did not turn it on")
+        return false
     }
 
     private fun restore(context: Context, filter: Int): Boolean {

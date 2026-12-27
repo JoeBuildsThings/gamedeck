@@ -3,6 +3,7 @@ package com.joebuildsthings.gamedeck
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
+import com.joebuildsthings.gamedeck.ui.components.Bay
 import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.shell.Shell
 import com.joebuildsthings.gamedeck.shell.ShellState
@@ -47,6 +48,9 @@ class GameDeckApplication : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // No GameDeck screen is visible: drop decoded icons until the lobby comes back.
-        if (isLobby && level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) GameLibrary.trimMemory()
+        if (isLobby && level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            GameLibrary.trimMemory()
+            Bay.release()
+        }
     }
 }

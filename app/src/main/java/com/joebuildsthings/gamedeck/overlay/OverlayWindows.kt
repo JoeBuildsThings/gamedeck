@@ -2,9 +2,12 @@ package com.joebuildsthings.gamedeck.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.Build
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -18,6 +21,7 @@ import com.joebuildsthings.gamedeck.overlay.panel.PanelListener
 import com.joebuildsthings.gamedeck.overlay.panel.PanelState
 import com.joebuildsthings.gamedeck.overlay.panel.PanelView
 import com.joebuildsthings.gamedeck.overlay.panel.TabView
+import kotlin.math.roundToInt
 
 /**
  * The only class that touches the window manager. The player can take the overlay permission away at
@@ -34,6 +38,9 @@ class OverlayWindows(private val context: Context, private val listener: PanelLi
 
     val isPanelOpen: Boolean get() = panel != null
     val isReticleOn: Boolean get() = reticle != null
+    val screen: Rect get() = manager?.currentWindowMetrics?.bounds ?: Rect()
+    val refreshHz: Int
+        get() = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.roundToInt() ?: 0
 
     fun showTab() {
         if (tab != null) return
@@ -64,7 +71,7 @@ class OverlayWindows(private val context: Context, private val listener: PanelLi
                 LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         ).apply {
             gravity = Gravity.CENTER_VERTICAL or (if (left) Gravity.LEFT else Gravity.RIGHT)
-            x = (8 * density).toInt()
+            x = (6 * density).toInt()
             windowAnimations = if (left) R.style.PanelFromLeft else R.style.PanelFromRight
         }
         val view = PanelView(context, listener).apply { show(state) }

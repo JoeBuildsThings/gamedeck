@@ -9,11 +9,15 @@ import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 
 /** Which exits deserve an entry in the logs, in plain words. Pure, unit tested. */
 object ExitRules {
+    private val UPDATE = Regex("installPackage|deletePackage|replace|update", RegexOption.IGNORE_CASE)
+
     /**
      * Null for exits nobody has to know about: a lobby dropped while it was not visible, an app
      * update, a clean stop, and crashes, which already have a full report of their own.
      */
-    fun explain(reason: Int, isOverlay: Boolean, wasInUse: Boolean): String? {
+    fun explain(reason: Int, isOverlay: Boolean, wasInUse: Boolean, description: String? = null): String? {
+        // Before Android 14 an update looks like a force stop and only its description tells.
+        if (description != null && UPDATE.containsMatchIn(description)) return null
         // The lobby may go at any time once it is off screen; that is how Android works.
         if (!isOverlay && !wasInUse) return null
         return when (reason) {
@@ -56,7 +60,7 @@ object ExitReasons {
     private fun report(context: Context, exit: ApplicationExitInfo) {
         val isOverlay = exit.processName.endsWith(":overlay")
         val inUse = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE
-        val why = ExitRules.explain(exit.reason, isOverlay, inUse) ?: return
+        val why = ExitRules.explain(exit.reason, isOverlay, inUse, exit.description) ?: return
         val part = if (isOverlay) "in game overlay" else "lobby"
         val trace = if (exit.reason == ApplicationExitInfo.REASON_ANR) {
             runCatching { exit.traceInputStream?.bufferedReader()?.use { it.readText().take(TRACE_CHARS) } }.getOrNull()
@@ -66,7 +70,7 @@ object ExitReasons {
         CrashLog.recordNote(
             context,
             exit.timestamp,
-            "CLOSED BY ANDROID [$part]",
+            "${CrashLog.CLOSED_BY_ANDROID} [$part]",
             buildString {
                 appendLine("Android closed the $part: $why")
                 appendLine("Reason ${exit.reason}, status ${exit.status}, memory ${exit.pss / 1024} MB")

@@ -165,6 +165,20 @@ object SessionStore {
             emptyList()
         }
 
+    /** The newest sessions of one game, parsing no others. Blocking: worker thread only. */
+    fun recent(context: Context, packageName: String, count: Int): List<SessionRecord> =
+        try {
+            recent(context.filesDir, packageName, count)
+        } catch (e: IOException) {
+            Log.e(TAG, "Reading sessions failed", e)
+            emptyList()
+        }
+
+    internal fun recent(dir: File, packageName: String, count: Int): List<SessionRecord> =
+        readLines(File(dir, FILE)).asReversed().asSequence()
+            .filter { PACKAGE.find(it)?.groupValues?.get(1) == packageName }
+            .mapNotNull { fromJson(it) }.take(count).toList()
+
     /** The newest session of each game, without parsing the older ones. */
     suspend fun latest(context: Context): Map<String, SessionRecord> =
         try {

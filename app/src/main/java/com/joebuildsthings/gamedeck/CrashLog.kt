@@ -36,6 +36,8 @@ object CrashLog {
     private const val TAG = "GameDeckCrash"
     private const val LEGACY_FILE = "last_crash.txt"
     private const val DIR = "crash_logs"
+    /** Source line of a report about an exit that was not a crash. */
+    const val CLOSED_BY_ANDROID = "CLOSED BY ANDROID"
     private const val SEEN_FILE = "crash_logs_seen.txt"
     private const val KEEP = 20
     private const val LOGCAT_BUDGET_MS = 2000L
@@ -305,7 +307,9 @@ object CrashLog {
             0L
         }
         val unread = if (newest != null && newest > seen) {
-            File(dir, CrashRetention.fileName(newest)).readText().takeIf { it.isNotBlank() }
+            File(dir, CrashRetention.fileName(newest)).readText()
+                // Exits that Android decided on wait quietly in the logs; only crashes interrupt.
+                .takeIf { it.isNotBlank() && !it.contains("Source: $CLOSED_BY_ANDROID") }
         } else {
             null
         }

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
@@ -12,7 +13,7 @@ import com.joebuildsthings.gamedeck.R
 import kotlin.math.abs
 
 /**
- * The closed panel: three small blocks on the screen edge. It is drawn once and never again while a
+ * The closed panel: a small grey blade with one lit line on the screen edge. It is drawn once and never again while a
  * game runs. A tap or an inward swipe opens the panel, a vertical drag moves the tab.
  */
 @SuppressLint("ViewConstructor")
@@ -34,6 +35,7 @@ class TabView(
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val swipe = 16 * dp
     private val exclusion = listOf(Rect())
+    private val blade = Path()
     private var downX = 0f
     private var downY = 0f
     private var lastY = 0f
@@ -52,23 +54,22 @@ class TabView(
         // Without this a swipe on the tab would also be Android's back gesture.
         exclusion[0].set(0, 0, w, h)
         systemGestureExclusionRects = exclusion
+        val edge = if (onLeft) 0f else w.toFloat()
+        val inner = if (onLeft) 14 * dp else w - 14 * dp
+        blade.reset()
+        blade.moveTo(edge, 0f)
+        blade.lineTo(inner, 14 * dp)
+        blade.lineTo(inner, h - 14 * dp)
+        blade.lineTo(edge, h.toFloat())
+        blade.close()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val bar = 12 * dp
-        val left = if (onLeft) 0f else width - bar
-        // The outer corners run off the screen, so the tab looks attached to the edge.
-        val outside = 8 * dp
-        paint.color = Blocks.INK
-        canvas.drawRoundRect(
-            if (onLeft) -outside else left, 0f, if (onLeft) bar else width + outside, height.toFloat(), 7 * dp, 7 * dp, paint
-        )
-        val block = (height - 4 * GAP_DP * dp) / 3
-        for (i in 0 until 3) {
-            paint.color = COLORS[i]
-            val top = GAP_DP * dp + i * (block + GAP_DP * dp)
-            canvas.drawRoundRect(left + 3 * dp, top, left + 9 * dp, top + block, 3 * dp, 3 * dp, paint)
-        }
+        paint.color = Shade.SHELL
+        canvas.drawPath(blade, paint)
+        paint.color = Mood.COOL.light
+        val x = if (onLeft) 7 * dp else width - 10 * dp
+        canvas.drawRect(x, 20 * dp, x + 3 * dp, height - 20 * dp, paint)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -117,7 +118,5 @@ class TabView(
     companion object {
         const val WIDTH_DP = 26
         const val HEIGHT_DP = 72
-        private const val GAP_DP = 4
-        private val COLORS = intArrayOf(Blocks.FPS, Blocks.HEAT, Blocks.CLOCK)
     }
 }

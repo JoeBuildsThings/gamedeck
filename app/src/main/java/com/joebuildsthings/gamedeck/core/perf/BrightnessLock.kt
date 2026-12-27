@@ -55,7 +55,8 @@ object BrightnessLock {
             return false
         }
         return try {
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode) &&
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1) == mode
         } catch (e: SecurityException) {
             Log.w(TAG, "Writing the brightness mode failed", e)
             false

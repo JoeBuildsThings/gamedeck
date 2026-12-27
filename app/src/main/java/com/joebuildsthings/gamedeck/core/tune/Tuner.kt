@@ -1,6 +1,8 @@
 package com.joebuildsthings.gamedeck.core.tune
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.shell.Shell
@@ -35,8 +37,8 @@ object Tuner {
     fun saved(context: Context, packageName: String): GameTune = GameTune.decode(GameDeckPrefs.gameTune(context, packageName))
 
     /** Saved only when Android confirms it. The command prints success even for apps it ignores. */
-    suspend fun apply(context: Context, packageName: String, isGame: Boolean, tune: GameTune): TuneResult {
-        if (!isGame) return TuneResult.NotAGame
+    suspend fun apply(context: Context, packageName: String, tune: GameTune): TuneResult {
+        if (!isSupported || !isGame(context, packageName)) return TuneResult.NotAGame
         if (Shell.state.value != ShellState.Ready) return TuneResult.NeedsShizuku
         val report = Shell.setGameTune(packageName, tune) ?: return TuneResult.Refused
         if (!TuneReport.confirms(report, tune)) {
@@ -47,5 +49,12 @@ object Tuner {
         }
         GameDeckPrefs.saveGameTune(context, packageName, tune.encode())
         return TuneResult.Applied
+    }
+
+    /** Android tunes only apps that call themselves games, and quietly ignores the rest. */
+    fun isGame(context: Context, packageName: String): Boolean = try {
+        context.packageManager.getApplicationInfo(packageName, 0).category == ApplicationInfo.CATEGORY_GAME
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 }

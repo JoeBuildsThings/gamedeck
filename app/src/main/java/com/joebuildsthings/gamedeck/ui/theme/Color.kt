@@ -1,25 +1,65 @@
 package com.joebuildsthings.gamedeck.ui.theme
 
+import android.graphics.Color as AndroidColor
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
-// Deep navy ramp. Panels sit one step above the background so edges read without borders.
-val Carbon900 = Color(0xFF060A12) // app background
-val Carbon800 = Color(0xFF0C1320) // panels
-val Carbon700 = Color(0xFF131C2D) // tracks, inactive controls
-val Carbon600 = Color(0xFF1E2A40) // hairlines
+// Real black, with neutral greys on top. Colour belongs to whatever is switched on.
+val Black = Color(0xFF000000)
+val Surface = Color(0xFF111213)
+val Raised = Color(0xFF1C1E20)
+val Line = Color(0xFF2E3134)
 
-val TextHigh = Color(0xFFE8EEF8)
-val TextMid = Color(0xFF9FB0C8)
-val TextLow = Color(0xFF7487A2)
-
-// Brand blue with a cyan highlight for lit edges, as on gaming phone UIs.
-val Signature = Color(0xFF1F7BFF)
-val Cyan = Color(0xFF35D0FF)
-val BlueText = Color(0xFF4D9BFF)
-val BlueFill = Color(0xFF1766E0)
-val BlueTint = Color(0xFF0F2547)
+val TextHigh = Color(0xFFF1F3F5)
+val TextMid = Color(0xFFB4B7BA)
+val TextLow = Color(0xFF8E9296)
 
 // Status only.
-val Ok = Color(0xFF41D49A)
-val Warn = Color(0xFFF5B83D)
-val Danger = Color(0xFFFF5A67)
+val Warn = Color(0xFFFFC23A)
+val Danger = Color(0xFFFF6B5E)
+
+/** The light of the selected game. */
+@Immutable
+data class Tint(val argb: Int) {
+    val base: Color = Color(argb)
+    val light: Color = lerp(base, Color.White, 0.42f)
+    val deep: Color = lerp(base, Color.Black, 0.52f)
+
+    companion object {
+        const val DEFAULT = 0xFF18B0FF.toInt()
+        val Default = Tint(DEFAULT)
+    }
+}
+
+val LocalTint = staticCompositionLocalOf { Tint.Default }
+
+/** Finds the one colour an icon is remembered by. Pure apart from the colour maths. */
+object IconTint {
+    private const val HUES = 12
+    private const val MIN_SATURATION = 0.35f
+    private const val MIN_VALUE = 0.30f
+    private const val MIN_SHARE = 0.04f
+
+    /** The strongest family of vivid pixels, or [Tint.DEFAULT] for icons without a clear colour. */
+    fun of(pixels: IntArray): Int {
+        val weight = FloatArray(HUES)
+        val hueSum = FloatArray(HUES)
+        val hsv = FloatArray(3)
+        for (pixel in pixels) {
+            if (pixel ushr 24 < 128) continue
+            AndroidColor.colorToHSV(pixel, hsv)
+            if (hsv[1] < MIN_SATURATION || hsv[2] < MIN_VALUE) continue
+            val shifted = (hsv[0] + 15f) % 360f
+            val slot = (shifted / 30f).toInt().coerceIn(0, HUES - 1)
+            val force = hsv[1] * hsv[2]
+            weight[slot] += force
+            hueSum[slot] += shifted * force
+        }
+        val best = weight.indices.maxByOrNull { weight[it] } ?: return Tint.DEFAULT
+        if (weight[best] < pixels.size * MIN_SHARE) return Tint.DEFAULT
+        val hue = (hueSum[best] / weight[best] - 15f + 360f) % 360f
+        return AndroidColor.HSVToColor(floatArrayOf(hue, 0.86f, 1f))
+    }
+}

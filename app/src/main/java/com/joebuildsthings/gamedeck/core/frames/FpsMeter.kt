@@ -10,7 +10,12 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /** Frames per second over the last second, and the rate of the slowest one percent of frames. */
-data class FpsReading(val fps: Float, val lowFps: Float)
+data class FpsReading(
+    val fps: Float,
+    val lowFps: Float,
+    /** How long each of the newest frames stayed on screen, in milliseconds, oldest first. */
+    val frameMs: List<Float> = emptyList()
+)
 
 /**
  * Reads the real frame rate of a game by asking Android's compositor directly: one Binder call into

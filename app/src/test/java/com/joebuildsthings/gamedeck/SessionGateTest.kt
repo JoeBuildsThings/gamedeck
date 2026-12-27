@@ -11,7 +11,7 @@ import org.junit.Test
 class SessionGateTest {
 
     private val own = "com.joebuildsthings.gamedeck"
-    private val gate = SessionGate(own)
+    private val gate = SessionGate()
 
     private fun game(name: String, current: String?, at: Long) = gate.onFront(name, isGame = true, current = current, nowMs = at)
     private fun other(name: String, current: String?, at: Long) = gate.onFront(name, isGame = false, current = current, nowMs = at)
@@ -42,11 +42,14 @@ class SessionGateTest {
     }
 
     @Test
-    fun systemUiAndGameDeckNeverEndASession() {
-        for (t in 0L..60_000L step 5_000L) {
-            assertEquals(GateChange.None, other("com.android.systemui", "com.game", t))
-            assertEquals(GateChange.None, other(own, "com.game", t))
-        }
+    fun systemUiNeverEndsASession() {
+        for (t in 0L..60_000L step 5_000L) assertEquals(GateChange.None, other("com.android.systemui", "com.game", t))
+    }
+
+    @Test
+    fun goingBackToGameDeckEndsTheSession() {
+        assertEquals(GateChange.None, other(own, "com.game", 0))
+        assertEquals(GateChange.End, other(own, "com.game", 3_000))
     }
 
     @Test

@@ -68,7 +68,7 @@ class ShellPolicyTest {
     fun grant_isAlwaysTheOnePermission() {
         assertEquals(
             listOf(ShellPolicy.CMD, "package", "grant", "com.joebuildsthings.gamedeck", "android.permission.DUMP"),
-            ShellPolicy.grantFrameAccess("com.joebuildsthings.gamedeck")
+            ShellPolicy.grant("com.joebuildsthings.gamedeck", "android.permission.DUMP")
         )
     }
 

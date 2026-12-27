@@ -122,38 +122,55 @@ class TuneTest {
 
 class PanelTest {
 
-    private val boxes = listOf(PanelLayout.fps) + (0..3).map(PanelLayout::reading)
+    private val rail = (0 until PanelLayout.PAGES).map(PanelLayout::rail)
+    private val tiles = (0 until PanelLayout.TILES).map(PanelLayout::tile)
+    private val pages = listOf(
+        tiles + listOf(PanelLayout.maxFps, PanelLayout.live, PanelLayout.bottomRow),
+        listOf(PanelLayout.resolution, PanelLayout.maxFpsAlone, PanelLayout.facts),
+        (0 until 6).map(PanelLayout::row),
+        listOf(PanelLayout.history)
+    )
 
     @Test
     fun everythingFitsAndNothingOverlaps() {
-        val buttons = (0 until PanelLayout.BUTTONS).map(PanelLayout::button)
-        (boxes + buttons).forEach {
-            assertTrue(it.left >= 0f && it.top >= 0f && it.right <= PanelLayout.WIDTH && it.bottom <= PanelLayout.HEIGHT)
-        }
-        val all = boxes + buttons
-        for (i in all.indices) for (j in i + 1 until all.size) {
-            val a = all[i]
-            val b = all[j]
-            val apart = a.right <= b.left + 0.01f || b.right <= a.left + 0.01f || a.bottom <= b.top + 0.01f || b.bottom <= a.top + 0.01f
-            assertTrue("$i overlaps $j", apart)
-        }
-        // The smallest landscape phone GameDeck runs on.
-        assertTrue(PanelLayout.HEIGHT <= 320f && PanelLayout.WIDTH <= 320f)
-    }
-
-    @Test
-    fun buttonsAreLargeEnoughToHit() {
-        (0 until PanelLayout.BUTTONS).map(PanelLayout::button).forEach {
-            assertTrue(it.width >= 48f && it.height >= 48f)
+        for (page in pages) {
+            val all = rail + PanelLayout.header + page
+            for (box in all) assertTrue("$box", box.left >= 0f && box.top >= 0f && box.right <= PanelLayout.WIDTH && box.bottom <= PanelLayout.HEIGHT)
+            for (a in all.indices) for (b in a + 1 until all.size) {
+                val x = minOf(all[a].right, all[b].right) - maxOf(all[a].left, all[b].left)
+                val y = minOf(all[a].bottom, all[b].bottom) - maxOf(all[a].top, all[b].top)
+                assertFalse("${all[a]} meets ${all[b]}", x > 0.01f && y > 0.01f)
+            }
         }
     }
 
     @Test
-    fun aSteadyThirtyIsNotADrop() {
-        assertFalse(PanelRules.isFpsLow(30f, List(20) { 30f }))
-        assertTrue(PanelRules.isFpsLow(41f, List(20) { 60f }))
-        assertTrue(PanelRules.isFpsLow(20f, emptyList()))
-        assertEquals(0.5f, PanelRules.bar(30f, listOf(30f)), 0f)
+    fun everythingIsLargeEnoughToHit() {
+        for (box in rail + tiles + PanelLayout.bottomRow + pages[2]) assertTrue("$box", box.width >= 44f && box.height >= 44f)
+        // A choice is a quarter of its row.
+        assertTrue(PanelLayout.maxFps.width / 4 >= 44f && PanelLayout.maxFps.height >= 44f)
+    }
+
+    @Test
+    fun aLowScreenShrinksThePanel() {
+        assertEquals(1f, PanelLayout.scale(360f), 0f)
+        assertTrue(PanelLayout.scale(320f) * PanelLayout.HEIGHT <= 312.1f)
+    }
+
+    @Test
+    fun aSteadyThirtyHasNoStutter() {
+        assertFalse(PanelRules.isStutter(33.3f, 33.3f))
+        assertTrue(PanelRules.isStutter(50f, 16.7f))
+        assertFalse(PanelRules.isStutter(16.7f, 8.3f))
+        assertEquals(16.7f, PanelRules.typical(listOf(50f, 16.7f, 16.6f)), 0f)
+        assertEquals(0f, PanelRules.typical(emptyList()), 0f)
+    }
+
+    @Test
+    fun numbersReadAsAPlayerExpects() {
+        assertEquals(17, PanelRules.frameMs(60f))
+        assertNull(PanelRules.frameMs(0f))
+        assertEquals("880 x 396", PanelRules.size(1600, 720, 55))
         assertEquals("1.8", PanelRules.ghz(1840))
         assertEquals("2.0", PanelRules.ghz(2002))
     }
@@ -166,6 +183,13 @@ class ExitRulesTest {
         assertNotNull(ExitRules.explain(ApplicationExitInfo.REASON_LOW_MEMORY, isOverlay = true, wasInUse = false))
         assertNotNull(ExitRules.explain(ApplicationExitInfo.REASON_SIGNALED, isOverlay = true, wasInUse = true))
         assertNotNull(ExitRules.explain(ApplicationExitInfo.REASON_USER_REQUESTED, isOverlay = true, wasInUse = true))
+    }
+
+    @Test
+    fun anUpdateIsNotACrash() {
+        val stop = ApplicationExitInfo.REASON_USER_REQUESTED
+        assertNull(ExitRules.explain(stop, isOverlay = true, wasInUse = true, description = "stop com.joebuildsthings.gamedeck due to installPackageLI"))
+        assertNotNull(ExitRules.explain(stop, isOverlay = true, wasInUse = true, description = "fully stop com.joebuildsthings.gamedeck/0 by user request"))
     }
 
     @Test

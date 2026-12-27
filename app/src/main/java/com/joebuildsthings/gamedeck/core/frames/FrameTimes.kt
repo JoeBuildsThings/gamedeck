@@ -4,6 +4,7 @@ package com.joebuildsthings.gamedeck.core.frames
 object FrameTimes {
     private const val PENDING = Long.MAX_VALUE
     private const val SECOND_NS = 1_000_000_000L
+    private const val NEWEST = 36
 
     // Android 15 and 16 wrap each name: "RequestedLayerState{<name> parentId=12 z=1 layerStack=0}".
     private const val WRAP = "RequestedLayerState{"
@@ -56,7 +57,9 @@ object FrameTimes {
         val intervals = presents.zipWithNext { a, b -> b - a }.filter { it > 0 }.sortedDescending()
         val worst = intervals.take((intervals.size / 100).coerceAtLeast(1)).average()
         val low = if (fps > 0f && worst > 0) (1e9 / worst).toFloat() else 0f
-        return FpsReading(fps.coerceIn(0f, 240f), low.coerceIn(0f, 240f))
+        // A frozen game has no new frames to show.
+        val newest = if (fps > 0f) presents.takeLast(NEWEST + 1).zipWithNext { a, b -> (b - a) / 1e6f }.filter { it > 0f } else emptyList()
+        return FpsReading(fps.coerceIn(0f, 240f), low.coerceIn(0f, 240f), newest)
     }
 
     /**

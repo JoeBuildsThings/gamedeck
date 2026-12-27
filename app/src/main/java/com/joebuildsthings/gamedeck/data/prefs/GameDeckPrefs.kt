@@ -26,6 +26,8 @@ object GameDeckPrefs {
     // Restore snapshot: the user's original values, written before a tool changes them.
     private const val KEY_RESTORE_DND = "restore_dnd"
     private const val KEY_RESTORE_BRIGHTNESS = "restore_brightness"
+    private const val KEY_RESTORE_SAVER = "restore_saver"
+    private const val KEY_RESTORE_CPU = "restore_cpu"
     private const val KEY_RESTORE_REFRESH = "restore_refresh"
     private const val KEY_RESTORE_MIN_RATE = "restore_min_rate"
     private const val KEY_RESTORE_PEAK_RATE = "restore_peak_rate"
@@ -158,6 +160,20 @@ object GameDeckPrefs {
 
     fun clearRestoreBrightness(context: Context): Boolean =
         store(context).remove(KEY_RESTORE_BRIGHTNESS)
+
+    /** True when battery saver was on before GameDeck held it off. */
+    fun restoreBatterySaver(context: Context): Boolean = flag(context, KEY_RESTORE_SAVER)
+
+    fun saveRestoreBatterySaver(context: Context): Boolean = store(context).put(KEY_RESTORE_SAVER, true.toString())
+
+    fun clearRestoreBatterySaver(context: Context): Boolean = store(context).remove(KEY_RESTORE_SAVER)
+
+    /** What the CPU core groups used before a boost on a rooted phone. */
+    fun restoreCpu(context: Context): String? = store(context).get(KEY_RESTORE_CPU)
+
+    fun saveRestoreCpu(context: Context, before: String): Boolean = store(context).put(KEY_RESTORE_CPU, before)
+
+    fun clearRestoreCpu(context: Context): Boolean = store(context).remove(KEY_RESTORE_CPU)
 
     /** Left by versions that forced the refresh rate. Read and cleared, never written again. */
     fun restoreRefresh(context: Context): RefreshOriginal? {

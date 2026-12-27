@@ -10,6 +10,8 @@ import android.os.Build
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.ui.theme.IconTint
+import com.joebuildsthings.gamedeck.ui.theme.Tint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +22,9 @@ data class AppEntry(
     val label: String,
     val packageName: String,
     val icon: Bitmap?,
-    val isGame: Boolean
+    val isGame: Boolean,
+    /** The colour this game lights the lobby in. */
+    val tint: Int = Tint.DEFAULT
 )
 
 /**
@@ -33,6 +37,7 @@ object GameLibrary {
 
     /** Lobby icons draw at 46dp; 96px stays sharp up to xhdpi at a quarter of 192px memory. */
     private const val ICON_PX = 96
+    private const val LARGE_ICON_PX = 256
     private const val CACHE_ENTRIES = 32
 
     private val _games = MutableStateFlow<List<AppEntry>>(emptyList())
@@ -91,6 +96,15 @@ object GameLibrary {
         refresh(context)
     }
 
+    /** One icon, large enough for the middle of the lobby. Not cached: only one is ever shown. */
+    suspend fun largeIcon(context: Context, packageName: String): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            context.packageManager.getApplicationIcon(packageName).toBitmap(LARGE_ICON_PX, LARGE_ICON_PX)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
     /**
      * Drops every decoded icon while no screen shows them. The lobby refreshes on resume.
      */
@@ -134,11 +148,14 @@ object GameLibrary {
 
     private fun entryFor(context: Context, app: ApplicationInfo): AppEntry {
         val pm = context.packageManager
+        val icon = pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX)
+        val pixels = IntArray(ICON_PX * ICON_PX).also { icon.getPixels(it, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX) }
         return AppEntry(
             label = pm.getApplicationLabel(app).toString().trim().ifEmpty { app.packageName },
             packageName = app.packageName,
-            icon = pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX),
-            isGame = app.category == ApplicationInfo.CATEGORY_GAME
+            icon = icon,
+            isGame = app.category == ApplicationInfo.CATEGORY_GAME,
+            tint = IconTint.of(pixels)
         )
     }
 }

@@ -18,7 +18,7 @@ import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 fun Text(
     text: String,
     modifier: Modifier = Modifier,
-    style: TextStyle = GameDeckTheme.type.bodyMedium,
+    style: TextStyle = GameDeckTheme.type.label,
     color: Color = TextHigh,
     fontFamily: FontFamily? = null,
     fontWeight: FontWeight? = null,

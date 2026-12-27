@@ -17,29 +17,32 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 
 enum class ShellState { NotInstalled, NotRunning, NeedsPermission, Ready }
 
 /**
  * Client side of the Shizuku bridge. Shizuku gives an app the same privileges as `adb shell`
- * without root. GameDeck needs it for a few seconds only: once to allow frame times, and when the
- * player changes a game's resolution or frame cap. The privileged process ends by itself shortly
- * after the last call. Runs in the lobby process; nothing here is used while a game runs.
+ * without root. GameDeck needs it for a few seconds at a time: once to allow frame times, when the
+ * player changes a game's resolution or frame rate, and for Boost. The privileged process ends by
+ * itself shortly after the last call. Lobby process only; the overlay asks through [ShellReceiver].
  * Every method returns null or false when Shizuku is missing or the call fails.
  */
 object Shell {
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     private const val TAG = "GameDeckShell"
     private const val REQUEST_CODE = 4210
-    private const val BIND_WAIT_STEPS = 30
+    /** Starting the privileged process means starting a whole runtime; a cheap phone needs seconds. */
+    private const val BIND_WAIT_STEPS = 200
     private const val BIND_WAIT_MS = 100L
     private const val LINGER_MS = 5_000L
     /** Raise it with every change to IShellService, or Shizuku may hand back an old process. */
-    private const val SERVICE_VERSION = 100
+    private const val SERVICE_VERSION = 101
 
     private val _state = MutableStateFlow(ShellState.NotInstalled)
     val state: StateFlow<ShellState> = _state.asStateFlow()
@@ -117,7 +120,29 @@ object Shell {
         }
     }
 
-    suspend fun grantFrameAccess(): Boolean = call("grantFrameAccess") { it.grantFrameAccess() } == true
+    /** True when the player started Shizuku with root. */
+    val isRoot: Boolean
+        get() = try {
+            _state.value == ShellState.Ready && Shizuku.getUid() == 0
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Shizuku uid check failed", e)
+            false
+        }
+
+    /** Waits for Shizuku to hand over its binder, which takes a moment in a process that just started. */
+    suspend fun awaitReady(timeoutMs: Long): Boolean {
+        refreshState()
+        return _state.value == ShellState.Ready || withTimeoutOrNull(timeoutMs) { _state.first { it == ShellState.Ready } } != null
+    }
+
+    suspend fun grantAccess(): Boolean = call("grantAccess") { it.grantAccess() } == true
+
+    suspend fun closeSpareApps(): Boolean = call("closeSpareApps") { it.closeSpareApps() } == true
+
+    /** What the core groups used before, or null when nothing was changed. */
+    suspend fun holdCpuAtTop(): String? = call("holdCpuAtTop") { it.holdCpuAtTop() }?.ifEmpty { null }
+
+    suspend fun restoreCpu(before: String): Boolean = call("restoreCpu") { it.restoreCpu(before) } == true
 
     /** What Android reports for the game afterwards, or null when the call failed. */
     suspend fun setGameTune(packageName: String, tune: GameTune): String? =
@@ -194,6 +219,7 @@ object Shell {
             service?.let { return it }
             delay(BIND_WAIT_MS)
         }
+        binding = false
         return service.also { if (it == null) Log.w(TAG, "Shell service did not connect in time") }
     }
 

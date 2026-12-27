@@ -19,32 +19,44 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.joebuildsthings.gamedeck.core.detect.ForegroundTracker
 import com.joebuildsthings.gamedeck.core.detect.GateChange
+import com.joebuildsthings.gamedeck.core.detect.PlayTime
 import com.joebuildsthings.gamedeck.core.detect.SessionGate
 import com.joebuildsthings.gamedeck.core.detect.UsageAccess
 import com.joebuildsthings.gamedeck.core.detect.WatchPace
 import com.joebuildsthings.gamedeck.core.focus.FocusMode
 import com.joebuildsthings.gamedeck.core.frames.FpsMeter
 import com.joebuildsthings.gamedeck.core.frames.FpsReading
+import com.joebuildsthings.gamedeck.core.perf.BatterySaver
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
 import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
+import com.joebuildsthings.gamedeck.core.sessions.SessionRecord
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
 import com.joebuildsthings.gamedeck.core.telemetry.DeviceMonitor
 import com.joebuildsthings.gamedeck.core.telemetry.DeviceReading
 import com.joebuildsthings.gamedeck.core.tools.Stopwatch
+import com.joebuildsthings.gamedeck.core.tune.GameTune
+import com.joebuildsthings.gamedeck.core.tune.TuneResult
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.overlay.OverlayWindows
+import com.joebuildsthings.gamedeck.overlay.panel.BoostState
 import com.joebuildsthings.gamedeck.overlay.panel.PanelListener
+import com.joebuildsthings.gamedeck.overlay.panel.PanelRules
 import com.joebuildsthings.gamedeck.overlay.panel.PanelState
+import com.joebuildsthings.gamedeck.overlay.panel.PlayedRow
+import com.joebuildsthings.gamedeck.overlay.panel.TuneAccess
+import com.joebuildsthings.gamedeck.shell.ShellReceiver
 import com.joebuildsthings.gamedeck.widget.LastGameWidget
+import kotlin.math.roundToInt
 
 /**
  * Everything GameDeck runs while a game is open, in a process of its own (":overlay") that never
@@ -68,7 +80,13 @@ class OverlayService : Service(), PanelListener {
 
         private const val TAG = "GameDeck"
         private const val PANEL_TICK_MS = 1_000L
+        private const val PANEL_LOOK_MS = 3_000L
         private const val AFTER_HOME_MS = 700L
+        /** Lets a game that was just opened reach the front before spare apps are closed. */
+        private const val AFTER_LAUNCH_MS = 3_000L
+        private const val ANSWER_WAIT_MS = 45_000L
+        private const val PLAYED_ROWS = 6
+        private val canTune = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     }
 
     /** One game being played. */
@@ -77,7 +95,11 @@ class OverlayService : Service(), PanelListener {
         /** Set once the worker has looked up the game's name. */
         var recorder: SessionRecorder? = null
         var fps: FpsReading? = null
-        val history = ArrayDeque<Float>()
+        var label = ""
+        var tune = GameTune()
+        var tuning = false
+        var boost = BoostState()
+        var played: List<PlayedRow> = emptyList()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -106,6 +128,11 @@ class OverlayService : Service(), PanelListener {
 
     private val lookTask = Runnable { guarded("look") { look() } }
     private val panelTask = Runnable { guarded("panel") { samplePanel() } }
+
+    /** Answers from the lobby process, which does the Shizuku work. */
+    private val answers = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = guarded("answer") { onAnswer(intent) }
+    }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = guarded("screen") {
@@ -136,7 +163,7 @@ class OverlayService : Service(), PanelListener {
         windows = OverlayWindows(this, this, ::openPanel)
         monitor = DeviceMonitor(this)
         meter = FpsMeter(this)
-        gate = SessionGate(packageName)
+        gate = SessionGate()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -145,7 +172,11 @@ class OverlayService : Service(), PanelListener {
             addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        work("recover") { Recovery.restoreLocalSettings(this) }
+        ContextCompat.registerReceiver(this, answers, IntentFilter(ShellReceiver.ACTION_ANSWER), ContextCompat.RECEIVER_NOT_EXPORTED)
+        work("recover") {
+            Recovery.restoreLocalSettings(this)
+            releaseCpu()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -220,6 +251,7 @@ class OverlayService : Service(), PanelListener {
         stopped = true
         main.removeCallbacksAndMessages(null)
         unregisterReceiver(screenReceiver)
+        unregisterReceiver(answers)
         endGame()
         announce(false)
         // Lets the saves and restores queued above finish first.
@@ -254,7 +286,9 @@ class OverlayService : Service(), PanelListener {
                 if (measure && current === game) sample(monitor.latest, fps)
                 if (front != null) onFront(front, isGame)
                 val sinceLaunch = launchedAtMs?.let { SystemClock.elapsedRealtime() - it }
-                lookSoon(WatchPace.next(game != null, gate.isUnsure, sinceLaunch))
+                // An open panel must not outlive its game, so then the look comes sooner.
+                val pace = WatchPace.next(game != null, gate.isUnsure, sinceLaunch)
+                lookSoon(if (windows.isPanelOpen) minOf(pace, PANEL_LOOK_MS) else pace)
             }
         }
     }
@@ -310,8 +344,15 @@ class OverlayService : Service(), PanelListener {
             val profile = GameProfiles.get(this, target)
             val focus = profile.focus && FocusMode.enable(this)
             val brightness = profile.brightnessLock && BrightnessLock.lock(this)
+            val tune = GameTune.decode(GameDeckPrefs.gameTune(this, target))
+            val played = SessionStore.recent(this, target, PLAYED_ROWS).map(::playedRow)
+            if (profile.boost) BatterySaver.holdOff(this)
             back("profile") {
                 if (game !== started) return@back
+                started.label = label
+                started.tune = tune
+                started.played = played
+                if (profile.boost) boost(started, AFTER_LAUNCH_MS)
                 started.recorder = SessionRecorder(target, label, started.startedAtMs)
                 focusOn = focus
                 brightnessOn = brightness
@@ -334,6 +375,8 @@ class OverlayService : Service(), PanelListener {
         work("save") {
             FocusMode.disable(this)
             BrightnessLock.unlock(this)
+            BatterySaver.release(this)
+            releaseCpu()
             val record = recorder?.finish(System.currentTimeMillis())
             val saved = record != null && SessionStore.append(this, record)
             val summary = if (saved && record != null) SessionFormat.summary(record) else GameDeckPrefs.lastSummary(this)
@@ -360,7 +403,10 @@ class OverlayService : Service(), PanelListener {
     private fun openPanel() = guarded("open") {
         if (game == null) return@guarded
         reading = monitor.latest.copy(cpuMhz = reading.cpuMhz, cpuClockPercent = reading.cpuClockPercent, ramPercent = reading.ramPercent)
-        if (windows.openPanel(panelState())) samplePanel()
+        if (windows.openPanel(panelState())) {
+            samplePanel()
+            lookSoon(PANEL_LOOK_MS)
+        }
     }
 
     /** Runs once a second while the panel is open, and never otherwise. */
@@ -374,10 +420,6 @@ class OverlayService : Service(), PanelListener {
                 if (game !== current) return@back
                 reading = device
                 current.fps = fps
-                if (fps != null) {
-                    current.history.addLast(fps.fps)
-                    while (current.history.size > PanelState.HISTORY) current.history.removeFirst()
-                }
                 sample(device, fps)
                 refreshPanel()
                 main.removeCallbacks(panelTask)
@@ -397,15 +439,117 @@ class OverlayService : Service(), PanelListener {
     }
 
     private fun panelState() = PanelState(
+        name = game?.label.orEmpty(),
+        clock = DateFormat.format("HH:mm", System.currentTimeMillis()).toString(),
         fpsAllowed = meter.isAllowed(),
         fps = game?.fps,
-        fpsHistory = game?.history?.toList().orEmpty(),
         device = reading,
         focus = focusOn,
         brightnessLock = brightnessOn,
         reticle = windows.isReticleOn,
-        timerMs = if (stopwatch.isUsed) stopwatch.elapsedMs(SystemClock.elapsedRealtime()) else null
+        boost = game?.boost ?: BoostState(),
+        timerMs = if (stopwatch.isUsed) stopwatch.elapsedMs(SystemClock.elapsedRealtime()) else null,
+        tune = game?.tune ?: GameTune(),
+        tuneAccess = if (!canTune) TuneAccess.Unsupported else if (game?.tuning == true) TuneAccess.Busy else TuneAccess.Ready,
+        screenWidth = windows.screen.width(),
+        screenHeight = windows.screen.height(),
+        refreshHz = windows.refreshHz,
+        played = game?.played.orEmpty()
     )
+
+    private fun playedRow(record: SessionRecord) = PlayedRow(
+        day = DateFormat.format("d MMM", record.startMs).toString(),
+        time = PlayTime.format(record.durationMs),
+        fps = record.reportedAvgFps?.roundToInt()?.toString() ?: "N/A",
+        temp = "${record.peakTempC.roundToInt()}°C",
+        hot = PanelRules.isHot(record.peakTempC)
+    )
+
+    // endregion
+
+    // region boost and tuning
+
+    /** Battery saver is ours to hold; closing spare apps and the CPU go through Shizuku. */
+    private fun boost(target: Game, delayMs: Long) {
+        target.boost = BoostState(busy = true)
+        refreshPanel()
+        ShellReceiver.send(this, ShellReceiver.ACTION_BOOST) { putExtra(ShellReceiver.EXTRA_DELAY, delayMs) }
+        main.postDelayed({
+            if (game === target && target.boost.busy) onBoosted(target, null)
+        }, ANSWER_WAIT_MS)
+    }
+
+    /** Rooted phones only: elsewhere there is never anything to put back. */
+    private fun releaseCpu() {
+        if (GameDeckPrefs.restoreCpu(this) != null) ShellReceiver.send(this, ShellReceiver.ACTION_BOOST_END)
+    }
+
+    override fun onToggleBoost() = guarded("boost") {
+        val current = game ?: return@guarded
+        if (current.boost.busy) return@guarded
+        val on = !current.boost.on
+        if (on) boost(current, 0L) else current.boost = BoostState()
+        refreshPanel()
+        work("boost") {
+            GameProfiles.update(this, current.packageName) { it.copy(boost = on) }
+            if (on) BatterySaver.holdOff(this) else {
+                BatterySaver.release(this)
+                releaseCpu()
+            }
+        }
+    }
+
+    override fun onTune(tune: GameTune) = guarded("tune") {
+        val current = game ?: return@guarded
+        if (current.tuning || tune == current.tune) return@guarded
+        current.tuning = true
+        refreshPanel()
+        ShellReceiver.send(this, ShellReceiver.ACTION_TUNE) {
+            putExtra(ShellReceiver.EXTRA_PACKAGE, current.packageName)
+            putExtra(ShellReceiver.EXTRA_TUNE, tune.encode())
+        }
+        main.postDelayed({
+            if (game === current && current.tuning) {
+                current.tuning = false
+                refreshPanel()
+            }
+        }, ANSWER_WAIT_MS)
+    }
+
+    private fun onAnswer(intent: Intent) {
+        val current = game ?: return
+        when (intent.getStringExtra(ShellReceiver.EXTRA_ACTION)) {
+            ShellReceiver.ACTION_BOOST -> {
+                val freed = intent.getIntExtra(ShellReceiver.EXTRA_FREED_MB, 0)
+                onBoosted(
+                    current,
+                    freed.takeIf { intent.getBooleanExtra(ShellReceiver.EXTRA_OK, false) },
+                    intent.getBooleanExtra(ShellReceiver.EXTRA_CPU_HELD, false)
+                )
+            }
+            ShellReceiver.ACTION_TUNE -> {
+                if (intent.getStringExtra(ShellReceiver.EXTRA_PACKAGE) != current.packageName) return
+                current.tuning = false
+                // Read back from storage: only what Android confirmed is ever saved there.
+                current.tune = GameTune.decode(GameDeckPrefs.gameTune(this, current.packageName))
+                refreshPanel()
+                if (intent.getStringExtra(ShellReceiver.EXTRA_RESULT) == TuneResult.NeedsShizuku.name) onSetUpFps()
+            }
+        }
+    }
+
+    /** [freedMb] is null when Shizuku was not there. Boost is on only if some part of it really worked. */
+    private fun onBoosted(target: Game, freedMb: Int?, cpuHeld: Boolean = false) {
+        if (!target.boost.busy) return
+        val saverHeld = GameDeckPrefs.restoreBatterySaver(this)
+        target.boost = BoostState(on = freedMb != null || saverHeld || cpuHeld, freedMb = freedMb, cpuHeld = cpuHeld)
+        refreshPanel()
+        if (!target.boost.on && windows.isPanelOpen) onSetUpFps()
+    }
+
+    // endregion
+
+    // region tools
 
     override fun onClose() = guarded("close") {
         main.removeCallbacks(panelTask)
@@ -448,10 +592,7 @@ class OverlayService : Service(), PanelListener {
         refreshPanel()
     }
 
-    override fun onGameSettings() {
-        val target = game?.packageName ?: return
-        open(Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_GAME_SETTINGS).putExtra(EXTRA_PACKAGE, target))
-    }
+    override fun onOpenApp() = open(Intent(this, MainActivity::class.java))
 
     override fun onSetUpFps() = open(Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_SETUP_FPS))
 

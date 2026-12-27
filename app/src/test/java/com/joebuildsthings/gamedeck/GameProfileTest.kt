@@ -17,8 +17,8 @@ class GameProfileTest {
 
     @Test
     fun profilesSavedWithBoostKeepTheirOtherTools() {
-        assertEquals(GameProfile(focus = true, reticle = true), GameProfile.decode("1101"))
-        assertEquals(GameProfile(), GameProfile.decode("0100"))
+        assertEquals(GameProfile(focus = true, boost = true, reticle = true), GameProfile.decode("1101"))
+        assertEquals(GameProfile(boost = true), GameProfile.decode("0100"))
     }
 
     @Test

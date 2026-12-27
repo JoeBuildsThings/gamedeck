@@ -11,15 +11,12 @@ sealed interface GateChange {
 /**
  * Decides when a game session starts and ends from the app in front. Pure and unit tested.
  *
- * * System UI (notification shade, volume panel) and GameDeck itself never end a session.
- * * Any other app must stay in front for [lossMs] before the session ends, so a permission dialog
+ * * System UI (notification shade, volume panel) never ends a session.
+ * * Any other app, GameDeck included, must stay in front for [lossMs] before the session ends, so a permission dialog
  *   or a quick glance away does not tear the panel down.
  * * A game the player hid the panel for stays ignored until another app comes to the front.
  */
-class SessionGate(
-    private val ownPackage: String,
-    private val lossMs: Long = DEFAULT_LOSS_MS
-) {
+class SessionGate(private val lossMs: Long = DEFAULT_LOSS_MS) {
     private var awaySince: Long? = null
     private var dismissed: String? = null
 
@@ -27,7 +24,7 @@ class SessionGate(
     val isUnsure: Boolean get() = awaySince != null
 
     fun onFront(front: String, isGame: Boolean, current: String?, nowMs: Long): GateChange {
-        if (front in TRANSIENT_PACKAGES || front == ownPackage) return GateChange.None
+        if (front in TRANSIENT_PACKAGES) return GateChange.None
         if (front != dismissed) dismissed = null
         if (isGame && front == current) {
             awaySince = null

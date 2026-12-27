@@ -55,9 +55,17 @@ object ShellPolicy {
 
     fun deleteSetting(key: String?) = listOf(CMD, "settings", "delete", "system", requireKey(key))
 
+    /** What GameDeck may be given for good: frame times, and one switch for battery saver. */
+    val GRANTS = listOf("android.permission.DUMP", "android.permission.WRITE_SECURE_SETTINGS")
+
     /** The package is GameDeck's own, taken from the service's context and never from a caller. */
-    fun grantFrameAccess(ownPackage: String) =
-        listOf(CMD, "package", "grant", requirePackage(ownPackage), "android.permission.DUMP")
+    fun grant(ownPackage: String, permission: String): List<String> {
+        require(permission in GRANTS) { "Permission is not allowed" }
+        return listOf(CMD, "package", "grant", requirePackage(ownPackage), permission)
+    }
+
+    /** Android's own rule decides what is spare: nothing visible, playing or holding a service. */
+    fun closeSpareApps() = listOf(CMD, "activity", "kill-all")
 
     fun resetGame(packageName: String?) = listOf(CMD, "game", "reset", requirePackage(packageName))
 
