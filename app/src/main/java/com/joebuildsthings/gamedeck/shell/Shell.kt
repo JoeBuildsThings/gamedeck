@@ -1,98 +1,66 @@
 package com.joebuildsthings.gamedeck.shell
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.os.DeadObjectException
-import android.os.IBinder
 import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
-import com.joebuildsthings.gamedeck.BuildConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import com.joebuildsthings.gamedeck.CrashLog
+import com.joebuildsthings.gamedeck.core.tune.GameTune
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuProvider
+import rikka.sui.Sui
 
 enum class ShellState { NotInstalled, NotRunning, NeedsPermission, Ready }
 
-/** A successful setting read. [value] is null when the key is unset on the device. */
-data class SettingValue(val value: String?)
-
 /**
- * Client side of the Shizuku bridge. Shizuku gives an app the same privileges as `adb shell`
- * without root, which real FPS readings and Boost need. The privileged process is started
- * only while a caller needs it and torn down with [unbind], so it holds no memory while idle.
- * Every method returns null or false when Shizuku is missing or the call fails.
+ * GameDeck's way to Shizuku, which gives an app the same access as `adb shell` without root.
+ *
+ * Commands run in Shizuku's own running service. Its other way, a "user service", starts a helper
+ * process for the app, and with Shizuku 13.6 that helper dies at once on Infinix, Tecno, itel and
+ * many MediaTek phones without ever answering (RikkaApps/Shizuku issues 1198 and 2048).
+ *
+ * Works in both processes and uses no coroutines, so the overlay stays small. Everything that runs a
+ * command blocks: never call it on the main thread. Every command is built by [ShellPolicy].
  */
 object Shell {
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     private const val TAG = "GameDeckShell"
     private const val REQUEST_CODE = 4210
-    private const val BIND_WAIT_STEPS = 30
-    private const val BIND_WAIT_MS = 100L
+    private const val ROOT_UID = 0
+    private const val POLL_MS = 100L
 
-    private val _state = MutableStateFlow(ShellState.NotInstalled)
-    val state: StateFlow<ShellState> = _state.asStateFlow()
+    /**
+     * Call before anything else in both processes. Shizuku hands its connection to an app only once,
+     * so the overlay process receives it: that one lives as long as the game, while Android may clear
+     * the lobby at any time.
+     */
+    fun shareBetweenProcesses(isOverlay: Boolean) = ShizukuProvider.enableMultiProcessSupport(isOverlay)
 
-    @Volatile private var service: IShellService? = null
-    @Volatile private var binding = false
-    private var appContext: Context? = null
-    private val mutex = Mutex()
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = if (binder != null && binder.pingBinder()) IShellService.Stub.asInterface(binder) else null
-            binding = false
+    fun state(context: Context): ShellState = try {
+        when {
+            !Shizuku.pingBinder() || Shizuku.isPreV11() -> if (isInstalled(context)) ShellState.NotRunning else ShellState.NotInstalled
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> ShellState.Ready
+            else -> ShellState.NeedsPermission
         }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
-            binding = false
-        }
+    } catch (e: RuntimeException) {
+        // The connection can die between the ping and the permission check.
+        Log.w(TAG, "Shizuku state check failed", e)
+        if (isInstalled(context)) ShellState.NotRunning else ShellState.NotInstalled
     }
 
-    private val args by lazy {
-        Shizuku.UserServiceArgs(ComponentName(BuildConfig.APPLICATION_ID, ShellService::class.java.name))
-            .daemon(false)
-            .processNameSuffix("shell")
-            .debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE)
-    }
-
-    fun init(context: Context) {
-        if (appContext != null) return
-        appContext = context.applicationContext
-        Shizuku.addBinderReceivedListenerSticky { refreshState() }
-        Shizuku.addBinderDeadListener {
-            service = null
-            binding = false
-            refreshState()
+    /** Gives a process that has just started a moment to receive the connection. Blocks. */
+    fun awaitReady(context: Context, timeoutMs: Long): Boolean {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (state(context) != ShellState.Ready) {
+            if (SystemClock.elapsedRealtime() >= end) return false
+            SystemClock.sleep(POLL_MS)
         }
-        Shizuku.addRequestPermissionResultListener { _, _ -> refreshState() }
-        refreshState()
-    }
-
-    fun refreshState() {
-        _state.value = try {
-            val alive = Shizuku.pingBinder()
-            when {
-                alive && Shizuku.isPreV11() -> ShellState.NotRunning
-                alive && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> ShellState.Ready
-                alive -> ShellState.NeedsPermission
-                isInstalled() -> ShellState.NotRunning
-                else -> ShellState.NotInstalled
-            }
-        } catch (e: RuntimeException) {
-            // The binder can die between the ping and the permission check.
-            Log.w(TAG, "Shizuku state check failed", e)
-            if (isInstalled()) ShellState.NotRunning else ShellState.NotInstalled
-        }
+        return true
     }
 
     fun requestPermission() {
@@ -103,99 +71,120 @@ object Shell {
         }
     }
 
-    private fun isInstalled(): Boolean {
-        val pm = appContext?.packageManager ?: return false
+    /** True when the player started Shizuku with root. */
+    fun isRoot(context: Context): Boolean = try {
+        state(context) == ShellState.Ready && Shizuku.getUid() == ROOT_UID
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Shizuku uid check failed", e)
+        false
+    }
+
+    /** Lets GameDeck itself read frame times and hold battery saver off. Survives reboots. */
+    fun grantAccess(context: Context): Boolean =
+        ShellPolicy.GRANTS.map { checked(context, "Live FPS and battery saver", ShellPolicy.grant(context.packageName, it)) }.all { it }
+
+    fun liftBatteryLimits(context: Context): Boolean =
+        checked(context, "Unrestricted battery", ShellPolicy.liftBatteryLimits(context.packageName))
+
+    fun closeSpareApps(context: Context): Boolean = checked(context, "Boost", ShellPolicy.closeSpareApps())
+
+    /** What the core groups use now, or null when there is nothing to raise. Rooted phones only. */
+    fun cpuSnapshot(context: Context): String? =
+        if (isRoot(context)) governor(context).snapshot().ifEmpty { null } else null
+
+    fun holdCpuAtTop(context: Context, snapshot: String): Boolean = isRoot(context) && governor(context).holdAtTop(snapshot)
+
+    fun restoreCpu(context: Context, before: String): Boolean = isRoot(context) && governor(context).restore(before)
+
+    /**
+     * What Android reports for the game afterwards, or null when Shizuku did not answer. Always
+     * starts from a clean slate, so the report is exactly this request.
+     */
+    fun setGameTune(context: Context, packageName: String, tune: GameTune): String? {
+        resetGameMode(context, packageName)
+        if (!tune.isDefault) checked(context, "Game tuning", ShellPolicy.setGame(packageName, tune.resolution, tune.frameCap))
+        return run(context, ShellPolicy.readGame(packageName))?.takeIf { it.ok }?.output
+    }
+
+    fun resetGameMode(context: Context, packageName: String): Boolean {
+        // Android 12 knows no reset; there the mode alone is what GameDeck had changed.
+        run(context, ShellPolicy.resetGame(packageName))
+        return run(context, ShellPolicy.standardGameMode(packageName))?.ok == true
+    }
+
+    fun putSystemSetting(context: Context, key: String, value: String): Boolean =
+        run(context, ShellPolicy.putSetting(key, value))?.ok == true
+
+    fun deleteSystemSetting(context: Context, key: String): Boolean =
+        run(context, ShellPolicy.deleteSetting(key))?.ok == true
+
+    private fun governor(context: Context) =
+        CpuGovernor { argv, input -> run(context, argv, input)?.takeIf { it.ok }?.output }
+
+    /** A command the player asked for. When the phone refuses it, the phone's own reason goes to Logs. */
+    private fun checked(context: Context, what: String, argv: List<String>): Boolean {
+        val result = run(context, argv) ?: return false
+        if (!result.ok) {
+            val reason = result.output.trim().ifEmpty { "No answer in ${ShellPolicy.TIMEOUT_SECONDS} seconds" }
+            CrashLog.recordNote(context, System.currentTimeMillis(), what, "${argv.drop(1).joinToString(" ")}\nExit code ${result.exitCode}\n$reason")
+        }
+        return result.ok
+    }
+
+    /** Null when Shizuku is not ready. */
+    @Synchronized
+    private fun run(context: Context, argv: List<String>, input: String? = null): CommandResult? {
+        if (state(context) != ShellState.Ready) return null
         return try {
-            pm.getPackageInfo(SHIZUKU_PACKAGE, 0)
-            true
-        } catch (_: PackageManager.NameNotFoundException) {
-            false
-        }
-    }
-
-    /** Null when the read failed, which callers must not confuse with an unset key. */
-    suspend fun getSystemSetting(key: String): SettingValue? =
-        call("getSystemSetting") { SettingValue(it.getSystemSetting(key)) }
-
-    suspend fun putSystemSetting(key: String, value: String): Boolean =
-        call("putSystemSetting") { it.putSystemSetting(key, value) } == true
-
-    suspend fun deleteSystemSetting(key: String): Boolean =
-        call("deleteSystemSetting") { it.deleteSystemSetting(key) } == true
-
-    suspend fun setGameMode(mode: String, packageName: String): Boolean =
-        call("setGameMode") { it.setGameMode(mode, packageName) } == true
-
-    suspend fun killCachedApps(): Boolean = call("killCachedApps") { it.killCachedApps() } == true
-
-    suspend fun listSurfaceFlingerLayers(): String? = call("listSurfaceFlingerLayers") { it.listSurfaceFlingerLayers() }
-
-    suspend fun getSurfaceFlingerLatency(layer: String): String? =
-        call("getSurfaceFlingerLatency") { it.getSurfaceFlingerLatency(layer) }
-
-    /** Stops the privileged process once no call is in flight. The next call starts it again. */
-    suspend fun unbind() = mutex.withLock {
-        withContext(Dispatchers.Main) {
-            if (service == null && !binding) return@withContext
-            service = null
-            binding = false
-            if (_state.value == ShellState.Ready) {
-                try {
-                    Shizuku.unbindUserService(args, connection, true)
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Unbinding the shell service failed", e)
-                }
-            }
-        }
-    }
-
-    private suspend fun <T> call(name: String, block: (IShellService) -> T): T? {
-        if (_state.value != ShellState.Ready) return null
-        val svc = awaitService() ?: return null
-        return withContext(Dispatchers.IO) {
-            mutex.withLock {
-                if (!svc.asBinder().isBinderAlive) {
-                    service = null
-                    return@withLock null
-                }
-                try {
-                    block(svc)
-                } catch (e: DeadObjectException) {
-                    service = null
-                    Log.w(TAG, "$name: shell process died", e)
-                    null
-                } catch (e: RemoteException) {
-                    service = null
-                    Log.w(TAG, "$name: Binder call failed", e)
-                    null
-                } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "$name: rejected by policy", e)
-                    null
-                } catch (e: SecurityException) {
-                    Log.w(TAG, "$name: caller refused", e)
-                    null
-                }
-            }
-        }
-    }
-
-    private suspend fun awaitService(): IShellService? {
-        withContext(Dispatchers.Main) { bindIfNeeded() }
-        repeat(BIND_WAIT_STEPS) {
-            service?.let { return it }
-            delay(BIND_WAIT_MS)
-        }
-        return service.also { if (it == null) Log.w(TAG, "Shell service did not connect in time") }
-    }
-
-    private fun bindIfNeeded() {
-        if (service != null || binding || _state.value != ShellState.Ready) return
-        binding = true
-        try {
-            Shizuku.bindUserService(args, connection)
+            val server = IShizukuService.Stub.asInterface(Shizuku.getBinder())
+            RemoteCommand.finish(server.newProcess(argv.toTypedArray(), null, null), input)
+        } catch (e: RemoteException) {
+            failed(argv, e)
         } catch (e: RuntimeException) {
-            binding = false
-            Log.w(TAG, "Binding the shell service failed", e)
+            failed(argv, e)
+        } catch (e: java.io.IOException) {
+            failed(argv, e)
         }
+    }
+
+    private fun failed(argv: List<String>, e: Exception): CommandResult {
+        Log.w(TAG, "${argv[1]} failed", e)
+        return CommandResult(-1, e.toString())
+    }
+
+    private fun isInstalled(context: Context): Boolean = try {
+        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+}
+
+/** What the lobby's screens show about Shizuku. Lobby process only. */
+object ShellStatus {
+    private val _state = MutableStateFlow(ShellState.NotInstalled)
+    val state: StateFlow<ShellState> = _state.asStateFlow()
+
+    fun init(context: Context) {
+        val app = context.applicationContext
+        Shizuku.addBinderReceivedListenerSticky { refresh(app) }
+        Shizuku.addBinderDeadListener { refresh(app) }
+        Shizuku.addRequestPermissionResultListener { _, _ -> refresh(app) }
+        refresh(app)
+    }
+
+    fun refresh(context: Context) {
+        _state.value = Shell.state(context)
+    }
+
+    private var asked = false
+
+    /** Fetches the connection from the overlay process, starting it if needed. Blocks. */
+    @Synchronized
+    fun connect(context: Context) {
+        if (asked) return
+        asked = true
+        // Sui, the Magisk version, answers every process by itself.
+        if (!Sui.init(context.packageName)) ShizukuProvider.requestBinderForNonProviderProcess(context.applicationContext)
     }
 }

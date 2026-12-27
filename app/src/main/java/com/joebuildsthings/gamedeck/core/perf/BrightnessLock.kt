@@ -5,9 +5,6 @@ import android.provider.Settings
 import android.util.Log
 import com.joebuildsthings.gamedeck.core.recovery.RestoreRules
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Turns adaptive brightness off while playing so the screen does not dim mid game.
@@ -17,8 +14,10 @@ import kotlinx.coroutines.flow.asStateFlow
 object BrightnessLock {
     private const val TAG = "GameDeckBrightness"
 
-    private val _active = MutableStateFlow(false)
-    val active: StateFlow<Boolean> = _active.asStateFlow()
+    /** True while this process holds the setting. Only the overlay process ever does. */
+    @Volatile
+    var active: Boolean = false
+        private set
 
     fun canWrite(context: Context): Boolean = Settings.System.canWrite(context)
 
@@ -36,18 +35,18 @@ object BrightnessLock {
                 return false
             }
         }
-        return write(context, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL).also { _active.value = it }
+        return write(context, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL).also { active = it }
     }
 
     fun unlock(context: Context) {
-        _active.value = false
+        active = false
         val saved = GameDeckPrefs.restoreBrightness(context) ?: return
         if (write(context, saved)) GameDeckPrefs.clearRestoreBrightness(context)
     }
 
     /** Puts back a brightness mode left behind by a process kill. */
     fun recoverStale(context: Context) {
-        if (RestoreRules.isStale(_active.value, GameDeckPrefs.restoreBrightness(context) != null)) unlock(context)
+        if (RestoreRules.isStale(active, GameDeckPrefs.restoreBrightness(context) != null)) unlock(context)
     }
 
     private fun write(context: Context, mode: Int): Boolean {
@@ -56,7 +55,8 @@ object BrightnessLock {
             return false
         }
         return try {
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode) &&
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1) == mode
         } catch (e: SecurityException) {
             Log.w(TAG, "Writing the brightness mode failed", e)
             false

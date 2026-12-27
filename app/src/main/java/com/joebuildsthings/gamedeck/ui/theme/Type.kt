@@ -15,22 +15,24 @@ val Barlow = FontFamily(
     Font(R.font.barlow_semibold, FontWeight.SemiBold)
 )
 
-// JetBrains Mono for numbers: every digit has the same width, so live values never jitter.
-val Mono = FontFamily(Font(R.font.jetbrains_mono_medium, FontWeight.Medium))
+// The condensed cut of the same family: upright for game titles, slanted for numbers.
+val Title = FontFamily(Font(R.font.title_bold, FontWeight.Bold))
+val Digits = FontFamily(Font(R.font.digits_semibold, FontWeight.SemiBold), Font(R.font.digits_bold, FontWeight.Bold))
 
 /** The type scale for words. Numbers use [NumStyle]. */
 @Immutable
 data class GameDeckType(
-    val titleLarge: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp),
-    val titleMedium: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
-    val bodyLarge: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 24.sp),
-    val bodyMedium: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 20.sp),
-    val labelLarge: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp),
-    val labelMedium: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp),
-    val labelSmall: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
+    val hero: TextStyle = TextStyle(fontFamily = Title, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 42.sp),
+    val title: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
+    val button: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 24.sp),
+    val row: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp),
+    val label: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp),
+    val small: TextStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp),
+    val log: TextStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
 )
 
 object NumStyle {
-    val Medium = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 20.sp, lineHeight = 24.sp)
-    val Small = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp)
+    val Huge = TextStyle(fontFamily = Digits, fontWeight = FontWeight.Bold, fontSize = 52.sp, lineHeight = 52.sp)
+    val Large = TextStyle(fontFamily = Digits, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 32.sp)
+    val Medium = TextStyle(fontFamily = Digits, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 22.sp)
 }

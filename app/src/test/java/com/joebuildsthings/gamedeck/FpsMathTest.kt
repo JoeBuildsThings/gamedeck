@@ -1,12 +1,14 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.core.perf.FpsMath
+import com.joebuildsthings.gamedeck.core.frames.FrameTimes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FpsMathTest {
+
+    private fun pickFirst(list: String, pkg: String) = FrameTimes.pickLayers(list, pkg).firstOrNull()
 
     private val frameNs = 16_666_667L
 
@@ -23,9 +25,9 @@ class FpsMathTest {
             SurfaceView[xcom.game/xcom.game.Main](BLAST)#8
             com.game.extra/com.game.extra.Main#9
         """.trimIndent()
-        assertNull(FpsMath.pickLayer(list, "com.game"))
-        assertEquals("SurfaceView[com.game.lite/com.game.lite.Main](BLAST)#7", FpsMath.pickLayer(list, "com.game.lite"))
-        assertEquals("SurfaceView[xcom.game/xcom.game.Main](BLAST)#8", FpsMath.pickLayer(list, "xcom.game"))
+        assertNull(pickFirst(list, "com.game"))
+        assertEquals("SurfaceView[com.game.lite/com.game.lite.Main](BLAST)#7", pickFirst(list, "com.game.lite"))
+        assertEquals("SurfaceView[xcom.game/xcom.game.Main](BLAST)#8", pickFirst(list, "xcom.game"))
     }
 
     @Test
@@ -35,20 +37,20 @@ class FpsMathTest {
             SurfaceView[com.game/com.game.Main]@0(BLAST)#41
             Background for SurfaceView[com.game/com.game.Main]#42
         """.trimIndent()
-        assertEquals("SurfaceView[com.game/com.game.Main]@0(BLAST)#41", FpsMath.pickLayer(list, "com.game"))
-        assertEquals("com.game/com.game.Main#40", FpsMath.pickLayer("com.game/com.game.Main#40", "com.game"))
+        assertEquals("SurfaceView[com.game/com.game.Main]@0(BLAST)#41", pickFirst(list, "com.game"))
+        assertEquals("com.game/com.game.Main#40", pickFirst("com.game/com.game.Main#40", "com.game"))
     }
 
     @Test
     fun pickLayer_treatsDotsLiterally() {
-        assertNull(FpsMath.pickLayer("comXgame/comXgame.Main#1", "com.game"))
+        assertNull(pickFirst("comXgame/comXgame.Main#1", "com.game"))
     }
 
     @Test
     fun parseLatency_countsTheSecondBeforeNow() {
         val output = latency(120)
         val last = 1_000_000_000L + 119 * frameNs
-        val reading = FpsMath.parseLatency(output, nowNs = last + 1_000_000L)
+        val reading = FrameTimes.parseLatency(output, nowNs = last + 1_000_000L)
         assertNotNull(reading)
         assertEquals(60f, reading!!.fps, 1.5f)
     }
@@ -58,9 +60,9 @@ class FpsMathTest {
         val output = latency(120)
         val last = 1_000_000_000L + 119 * frameNs
         // Frozen for half a second: only the frames still inside the window count.
-        assertEquals(30f, FpsMath.parseLatency(output, nowNs = last + 500_000_000L)!!.fps, 1.5f)
+        assertEquals(30f, FrameTimes.parseLatency(output, nowNs = last + 500_000_000L)!!.fps, 1.5f)
         // Frozen for over a second: nothing was presented in the window.
-        val frozen = FpsMath.parseLatency(output, nowNs = last + 1_100_000_000L)!!
+        val frozen = FrameTimes.parseLatency(output, nowNs = last + 1_100_000_000L)!!
         assertEquals(0f, frozen.fps, 0f)
         assertEquals(0f, frozen.lowFps, 0f)
     }
@@ -71,12 +73,12 @@ class FpsMathTest {
         val step = 6_944_444L
         val output = latency(100, stepNs = step)
         val last = 1_000_000_000L + 99 * step
-        assertEquals(144f, FpsMath.parseLatency(output, nowNs = last)!!.fps, 1.5f)
+        assertEquals(144f, FrameTimes.parseLatency(output, nowNs = last)!!.fps, 1.5f)
     }
 
     @Test
     fun parseLatency_rejectsGarbage() {
-        assertNull(FpsMath.parseLatency(""))
-        assertNull(FpsMath.parseLatency("16666667\nnot numbers here\n1 2"))
+        assertNull(FrameTimes.parseLatency(""))
+        assertNull(FrameTimes.parseLatency("16666667\nnot numbers here\n1 2"))
     }
 }

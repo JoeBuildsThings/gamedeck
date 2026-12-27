@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The system slides the finished window in, so nothing is redrawn while it moves. -->
+    <style name="PanelFromLeft">
+        <item name="android:windowEnterAnimation">@anim/panel_in_left</item>
+    </style>
+    <style name="PanelFromRight">
+        <item name="android:windowEnterAnimation">@anim/panel_in_right</item>
+    </style>
+</resources>

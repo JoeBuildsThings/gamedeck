@@ -6,7 +6,10 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- POST_NOTIFICATIONS is left out on purpose. From Android 13 the overlay then runs without an
+         entry in the notification shade; Android still lists it under active apps. -->
+    <!-- Lets one tap show Android's own question about running without battery limits. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Special access the user grants in Settings: tells the sidebar which game is in front. -->
     <uses-permission
@@ -17,6 +20,17 @@
     <!-- Special access for the brightness lock: turns adaptive brightness off in game. -->
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Frame times of the game in front. Android never grants this by itself: the player does,
+         once, through Shizuku or adb. -->
+    <uses-permission
+        android:name="android.permission.DUMP"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Used for one thing: holding battery saver off while a game runs. Also granted once by the
+         player through Shizuku or adb. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
     <queries>
@@ -36,11 +50,15 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:hardwareAccelerated="false"
         android:supportsRtl="true">
 
+        <!-- Only the lobby gets a GPU context. The in game windows are small and mostly still, so
+             drawing them in software saves the memory of a second renderer beside the game. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:hardwareAccelerated="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.GameDeck">
@@ -50,9 +68,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Everything that runs beside a game lives in its own small process: no Compose, no GPU
+             context, and Android can drop the lobby from memory without closing the overlay. -->
         <service
             android:name=".OverlayService"
             android:exported="false"
+            android:process=":overlay"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -61,7 +82,8 @@
 
         <receiver
             android:name=".BootReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:process=":overlay">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
@@ -69,7 +91,8 @@
 
         <receiver
             android:name=".widget.LastGameWidget"
-            android:exported="true">
+            android:exported="true"
+            android:process=":overlay">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -78,13 +101,15 @@
                 android:resource="@xml/widget_last_game_info" />
         </receiver>
 
-        <!-- Shizuku hands its binder to the app through this provider. -->
+        <!-- Shizuku hands its connection to the app through this provider, once. The overlay process
+             takes it because it outlives the lobby; the lobby asks it for a copy. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
+            android:process=":overlay"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     </application>

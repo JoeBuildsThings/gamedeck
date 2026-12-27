@@ -9,8 +9,9 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.LruCache
 import androidx.core.graphics.drawable.toBitmap
-import com.joebuildsthings.gamedeck.core.state.GameSession
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
+import com.joebuildsthings.gamedeck.ui.theme.IconTint
+import com.joebuildsthings.gamedeck.ui.theme.Tint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +22,9 @@ data class AppEntry(
     val label: String,
     val packageName: String,
     val icon: Bitmap?,
-    val isGame: Boolean
+    val isGame: Boolean,
+    /** The colour this game lights the lobby in. */
+    val tint: Int = Tint.DEFAULT
 )
 
 /**
@@ -34,6 +37,7 @@ object GameLibrary {
 
     /** Lobby icons draw at 46dp; 96px stays sharp up to xhdpi at a quarter of 192px memory. */
     private const val ICON_PX = 96
+    private const val LARGE_ICON_PX = 256
     private const val CACHE_ENTRIES = 32
 
     private val _games = MutableStateFlow<List<AppEntry>>(emptyList())
@@ -41,10 +45,6 @@ object GameLibrary {
 
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
-
-    /** Bumped on every add or remove so the detection service reloads membership at once. */
-    private val _revision = MutableStateFlow(0)
-    val revision: StateFlow<Int> = _revision.asStateFlow()
 
     private class Cached(val version: Long, val entry: AppEntry)
     private val cache = LruCache<String, Cached>(CACHE_ENTRIES)
@@ -65,7 +65,7 @@ object GameLibrary {
         _loading.value = false
     }
 
-    /** Library membership without icons; cheap enough for the detection service. */
+    /** Library membership without icons. */
     suspend fun libraryPackages(context: Context): Set<String> = withContext(Dispatchers.IO) {
         membersOf(context, launchable(context))
     }
@@ -86,7 +86,6 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) + packages
         val hidden = GameDeckPrefs.hiddenPackages(context) - packages.toSet()
         GameDeckPrefs.saveLibrary(context, added, hidden)
-        _revision.value++
         refresh(context)
     }
 
@@ -94,35 +93,25 @@ object GameLibrary {
         val added = GameDeckPrefs.addedPackages(context) - packageName
         val hidden = GameDeckPrefs.hiddenPackages(context) + packageName
         GameDeckPrefs.saveLibrary(context, added, hidden)
-        _revision.value++
         refresh(context)
     }
 
+    /** One icon, large enough for the middle of the lobby. Not cached: only one is ever shown. */
+    suspend fun largeIcon(context: Context, packageName: String): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            context.packageManager.getApplicationIcon(packageName).toBitmap(LARGE_ICON_PX, LARGE_ICON_PX)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
     /**
-     * Drops every decoded icon while no screen shows them. The lobby refreshes on resume,
-     * and a running session keeps its own small icon.
+     * Drops every decoded icon while no screen shows them. The lobby refreshes on resume.
      */
     fun trimMemory() {
         cache.evictAll()
         _games.value = _games.value.map { it.copy(icon = null) }
     }
-
-    suspend fun session(context: Context, packageName: String, nowMs: Long): GameSession =
-        withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val info = try {
-                pm.getApplicationInfo(packageName, 0)
-            } catch (_: PackageManager.NameNotFoundException) {
-                null
-            }
-            GameSession(
-                packageName = packageName,
-                label = info?.let { pm.getApplicationLabel(it).toString() } ?: packageName,
-                icon = cache.get(packageName)?.entry?.icon
-                    ?: info?.let { pm.getApplicationIcon(it).toBitmap(ICON_PX, ICON_PX) },
-                startedAtMs = nowMs
-            )
-        }
 
     private fun membersOf(context: Context, all: List<ResolveInfo>): Set<String> {
         val detected = all
@@ -159,11 +148,14 @@ object GameLibrary {
 
     private fun entryFor(context: Context, app: ApplicationInfo): AppEntry {
         val pm = context.packageManager
+        val icon = pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX)
+        val pixels = IntArray(ICON_PX * ICON_PX).also { icon.getPixels(it, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX) }
         return AppEntry(
             label = pm.getApplicationLabel(app).toString().trim().ifEmpty { app.packageName },
             packageName = app.packageName,
-            icon = pm.getApplicationIcon(app).toBitmap(ICON_PX, ICON_PX),
-            isGame = app.category == ApplicationInfo.CATEGORY_GAME
+            icon = icon,
+            isGame = app.category == ApplicationInfo.CATEGORY_GAME,
+            tint = IconTint.of(pixels)
         )
     }
 }

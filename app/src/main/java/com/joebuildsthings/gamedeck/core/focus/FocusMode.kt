@@ -2,12 +2,10 @@ package com.joebuildsthings.gamedeck.core.focus
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.joebuildsthings.gamedeck.core.recovery.RestoreRules
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Do Not Disturb while playing. Needs notification policy access, which the user grants in
@@ -16,9 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object FocusMode {
     private const val TAG = "GameDeckFocus"
+    private const val CHECKS = 40
+    private const val CHECK_MS = 50L
 
-    private val _active = MutableStateFlow(false)
-    val active: StateFlow<Boolean> = _active.asStateFlow()
+    /** True while this process holds the setting. Only the overlay process ever does. */
+    @Volatile
+    var active: Boolean = false
+        private set
 
     fun hasAccess(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
@@ -33,8 +35,8 @@ object FocusMode {
         }
         return try {
             nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
-            _active.value = true
-            true
+            active = true
+            isOn(nm).also { if (!it) disable(context) }
         } catch (e: SecurityException) {
             Log.w(TAG, "Do Not Disturb access was revoked", e)
             false
@@ -42,14 +44,24 @@ object FocusMode {
     }
 
     fun disable(context: Context) {
-        _active.value = false
+        active = false
         val saved = GameDeckPrefs.restoreDnd(context) ?: return
         if (restore(context, saved)) GameDeckPrefs.clearRestoreDnd(context)
     }
 
     /** Puts back a filter left behind by a process kill. */
     fun recoverStale(context: Context) {
-        if (RestoreRules.isStale(_active.value, GameDeckPrefs.restoreDnd(context) != null)) disable(context)
+        if (RestoreRules.isStale(active, GameDeckPrefs.restoreDnd(context) != null)) disable(context)
+    }
+
+    /** Android applies the change on its own thread, so it is given a moment. Worker thread only. */
+    private fun isOn(nm: NotificationManager): Boolean {
+        repeat(CHECKS) {
+            if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return true
+            SystemClock.sleep(CHECK_MS)
+        }
+        Log.w(TAG, "Android accepted Do Not Disturb but did not turn it on")
+        return false
     }
 
     private fun restore(context: Context, filter: Int): Boolean {
