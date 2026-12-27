@@ -11,7 +11,9 @@ data class BoostState(
     /** Memory that really came free, or null before the first answer. */
     val freedMb: Int? = null,
     /** True on a rooted phone whose CPU now stays at its top clock. */
-    val cpuHeld: Boolean = false
+    val cpuHeld: Boolean = false,
+    /** True when Boost could not run because Shizuku was not ready. Stays in the panel; does not open the lobby. */
+    val needsShizuku: Boolean = false
 )
 
 enum class TuneAccess { Ready, Busy, Unsupported }
@@ -37,29 +39,10 @@ data class PanelState(
     val tuneAccess: TuneAccess = TuneAccess.Unsupported,
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
-    val refreshHz: Int = 0,
+    val refreshHz: Int = 60,
     val played: List<PlayedRow> = emptyList()
 )
 
-/** What the player can do from the panel. Every call arrives on the main thread. */
-interface PanelListener {
-    fun onClose()
-    fun onToggleFocus()
-    fun onToggleBrightness()
-    fun onToggleReticle()
-    fun onToggleBoost()
-    fun onToggleTimer()
-    fun onResetTimer()
-    fun onTune(tune: GameTune)
-    /** Opens GameDeck itself. */
-    fun onOpenApp()
-    /** Opens frame time setup in the lobby. */
-    fun onSetUpFps()
-    /** Hides GameDeck for this game until the player leaves it. */
-    fun onHideForGame()
-}
-
-/** How each reading turns into words, sizes and colour. Pure, unit tested. */
 object PanelRules {
     const val HOT_C = 43f
     private const val STUTTER_MS = 25f
@@ -78,9 +61,11 @@ object PanelRules {
     /** Whole milliseconds per frame at [fps]. */
     fun frameMs(fps: Float): Int? = if (fps <= 0f) null else Math.round(1000f / fps)
 
-    /** "880 x 396" for a share of the screen. */
-    fun size(width: Int, height: Int, percent: Int): String = "${width * percent / 100} x ${height * percent / 100}"
+    fun size(w: Int, h: Int, scale: Int): String {
+        if (w <= 0 || h <= 0) return "N/A"
+        val pct = scale.coerceIn(50, 100)
+        return "${w * pct / 100}x${h * pct / 100}"
+    }
 
-    /** "1.8" from 1840 MHz. */
-    fun ghz(mhz: Int): String = "${mhz / 1000}.${mhz % 1000 / 100}"
+    fun ghz(mhz: Int): String = "%.1f".format(mhz / 1000f)
 }
