@@ -8,7 +8,8 @@ import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.shell.Shell
 import com.joebuildsthings.gamedeck.shell.ShellState
 
-enum class TuneResult { Applied, NeedsShizuku, NotAGame, Refused }
+/** Refused: Android answered and said no. Failed: Shizuku gave no answer. */
+enum class TuneResult { Applied, NeedsShizuku, NotAGame, Refused, Failed }
 
 /** Reads what `cmd game list-configs` prints. Pure, unit tested with the format of Android 14 to 16. */
 object TuneReport {
@@ -36,14 +37,14 @@ object Tuner {
 
     fun saved(context: Context, packageName: String): GameTune = GameTune.decode(GameDeckPrefs.gameTune(context, packageName))
 
-    /** Saved only when Android confirms it. The command prints success even for apps it ignores. */
-    suspend fun apply(context: Context, packageName: String, tune: GameTune): TuneResult {
+    /** Saved only when Android confirms it. The command prints success even for apps it ignores. Blocks. */
+    fun apply(context: Context, packageName: String, tune: GameTune): TuneResult {
         if (!isSupported || !isGame(context, packageName)) return TuneResult.NotAGame
-        if (Shell.state.value != ShellState.Ready) return TuneResult.NeedsShizuku
-        val report = Shell.setGameTune(packageName, tune) ?: return TuneResult.Refused
+        if (Shell.state(context) != ShellState.Ready) return TuneResult.NeedsShizuku
+        val report = Shell.setGameTune(context, packageName, tune) ?: return TuneResult.Failed
         if (!TuneReport.confirms(report, tune)) {
             // Never leave a half applied request behind; nothing is set after this.
-            Shell.setGameTune(packageName, GameTune())
+            Shell.setGameTune(context, packageName, GameTune())
             GameDeckPrefs.saveGameTune(context, packageName, GameTune().encode())
             return TuneResult.Refused
         }

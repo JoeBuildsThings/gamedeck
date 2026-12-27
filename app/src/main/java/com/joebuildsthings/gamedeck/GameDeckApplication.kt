@@ -2,11 +2,13 @@ package com.joebuildsthings.gamedeck
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import com.joebuildsthings.gamedeck.core.games.GameLibrary
 import com.joebuildsthings.gamedeck.ui.components.Bay
 import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.shell.Shell
 import com.joebuildsthings.gamedeck.shell.ShellState
+import com.joebuildsthings.gamedeck.shell.ShellStatus
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,8 +17,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
- * One class, two processes. The overlay process sets up nothing but the crash log: it must stay
- * small beside a game. The lobby process adds Shizuku.
+ * One class, two processes. The overlay process sets up nothing but the crash log and its link to
+ * Shizuku: it must stay small beside a game.
  */
 class GameDeckApplication : Application() {
 
@@ -31,17 +33,22 @@ class GameDeckApplication : Application() {
 
     private val isLobby: Boolean get() = getProcessName() == packageName
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        Shell.shareBetweenProcesses(isOverlay = !isLobby)
+    }
+
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
         if (!isLobby) return
         try {
-            Shell.init(this)
+            ShellStatus.init(this)
         } catch (e: RuntimeException) {
-            CrashLog.record(this, "Shell.init", e)
+            CrashLog.record(this, "ShellStatus.init", e)
         }
         appScope.launch {
-            Shell.state.filter { it == ShellState.Ready }.collect { Recovery.restoreOldBoost(this@GameDeckApplication) }
+            ShellStatus.state.filter { it == ShellState.Ready }.collect { Recovery.restoreOldBoost(this@GameDeckApplication) }
         }
     }
 

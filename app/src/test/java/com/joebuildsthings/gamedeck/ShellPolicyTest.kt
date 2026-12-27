@@ -1,6 +1,6 @@
 package com.joebuildsthings.gamedeck
 
-import com.joebuildsthings.gamedeck.shell.ProcessRunner
+import com.joebuildsthings.gamedeck.shell.RemoteCommand
 import com.joebuildsthings.gamedeck.shell.ShellPolicy
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -115,17 +115,32 @@ class ShellPolicyTest {
     @Test
     fun readCapped_keepsTheHeadAndDrainsTheRest() {
         val data = ByteArray(10_000) { (it % 251).toByte() }
-        val capped = ProcessRunner.readCapped(ByteArrayInputStream(data), 4_096)
-        assertTrue(capped.truncated)
-        assertArrayEquals(data.copyOf(4_096), capped.bytes)
-
-        val whole = ProcessRunner.readCapped(ByteArrayInputStream(data), ShellPolicy.MAX_OUTPUT_BYTES)
-        assertFalse(whole.truncated)
-        assertEquals(10_000, whole.bytes.size)
+        val stream = ByteArrayInputStream(data)
+        assertArrayEquals(data.copyOf(4_096), RemoteCommand.readCapped(stream, 4_096))
+        assertEquals(0, stream.available())
+        assertArrayEquals(data, RemoteCommand.readCapped(ByteArrayInputStream(data), ShellPolicy.MAX_OUTPUT_BYTES))
     }
 
     @Test
-    fun outputCap_staysFarBelowTheBinderLimit() {
-        assertTrue(ShellPolicy.MAX_OUTPUT_BYTES * 2 < 1024 * 1024)
+    fun readCapped_keepsWhatCameBeforeTheCommandWasStopped() {
+        val broken = object : java.io.InputStream() {
+            private var sent = false
+            override fun read(): Int = throw java.io.IOException("closed")
+            override fun read(b: ByteArray): Int {
+                if (sent) throw java.io.IOException("closed")
+                sent = true
+                b[0] = 'x'.code.toByte()
+                return 1
+            }
+        }
+        assertEquals("x", String(RemoteCommand.readCapped(broken, 100)))
+    }
+
+    @Test
+    fun cpuFiles_areOnlyTheGovernorOfARealGroup() {
+        assertEquals(listOf("/system/bin/tee", "/sys/devices/system/cpu/cpufreq/policy4/scaling_governor"), ShellPolicy.writeCpu("policy4", "scaling_governor"))
+        rejects { ShellPolicy.writeCpu("policy0/../..", "scaling_governor") }
+        rejects { ShellPolicy.writeCpu("policy0", "scaling_max_freq") }
+        rejects { ShellPolicy.readCpu("cpu0", "scaling_governor") }
     }
 }

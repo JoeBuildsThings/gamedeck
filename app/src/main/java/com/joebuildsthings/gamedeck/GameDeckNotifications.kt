@@ -1,6 +1,7 @@
 package com.joebuildsthings.gamedeck
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +15,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
-/** GameDeck's notifications: one quiet channel for the service and boot receiver, one for errors. */
+/**
+ * One quiet channel for the service and boot receiver, one for errors. Seen on Android 11 and 12 only:
+ * from Android 13 GameDeck asks for no notification access, so nothing sits in the shade while it runs.
+ */
+@SuppressLint("MissingPermission", "NotificationPermission")
 object GameDeckNotifications {
     private const val TAG = "GameDeckNotify"
     private const val CHANNEL_ID = "gamedeck_overlay"

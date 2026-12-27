@@ -28,23 +28,23 @@ object Recovery {
 
     /**
      * Versions up to 0.7.1 forced the highest refresh rate and a game mode, and may have been killed
-     * before undoing it. Call when Shizuku is ready. Each part is cleared only once it is back.
+     * before undoing it. Call when Shizuku is ready. Each part is cleared only once it is back. Blocks.
      */
-    suspend fun restoreOldBoost(context: Context) {
+    fun restoreOldBoost(context: Context) {
         GameDeckPrefs.restoreRefresh(context)?.let { original ->
-            val min = put(ShellPolicy.MIN_REFRESH_RATE, original.min)
-            val peak = put(ShellPolicy.PEAK_REFRESH_RATE, original.peak)
+            val min = put(context, ShellPolicy.MIN_REFRESH_RATE, original.min)
+            val peak = put(context, ShellPolicy.PEAK_REFRESH_RATE, original.peak)
             if (min && peak) GameDeckPrefs.clearRestoreRefresh(context) else Log.w(TAG, "Refresh rate not restored yet; will retry")
         }
         GameDeckPrefs.restoreGamePackage(context)?.let { game ->
-            if (!isInstalled(context, game) || Shell.resetGameMode(game)) GameDeckPrefs.clearRestoreGamePackage(context)
+            if (!isInstalled(context, game) || Shell.resetGameMode(context, game)) GameDeckPrefs.clearRestoreGamePackage(context)
         }
     }
 
-    private suspend fun put(key: String, original: String?): Boolean =
+    private fun put(context: Context, key: String, original: String?): Boolean =
         when (val plan = RestoreRules.planSetting(original)) {
-            is SettingRestore.Put -> Shell.putSystemSetting(key, plan.value)
-            SettingRestore.Delete -> Shell.deleteSystemSetting(key)
+            is SettingRestore.Put -> Shell.putSystemSetting(context, key, plan.value)
+            SettingRestore.Delete -> Shell.deleteSystemSetting(context, key)
         }
 
     private fun isInstalled(context: Context, packageName: String): Boolean = try {

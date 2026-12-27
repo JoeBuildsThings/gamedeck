@@ -24,15 +24,28 @@ class CpuGovernorTest {
             File(it, "scaling_available_governors").writeText("$choices \n")
         }
 
+    /** Stands in for Shizuku: does on ordinary files what ls, cat and tee do on the kernel's. */
+    private fun cpu(folder: File) = CpuGovernor { argv, input ->
+        val target = argv.getOrNull(1).orEmpty().removePrefix("/sys/devices/system/cpu/cpufreq").let { File(folder, it) }
+        when (argv.first().substringAfterLast('/')) {
+            "ls" -> target.list()?.joinToString("\n")
+            "cat" -> target.takeIf { it.exists() }?.readText()
+            "tee" -> input.also { target.writeText(it!!) }
+            else -> error("Unexpected command $argv")
+        }
+    }
+
     private fun now(name: String) = File(folder.root, "$name/scaling_governor").readText().trim()
 
     @Test
     fun holdsEveryGroupAndPutsItBack() {
         group("policy0", "schedutil")
         group("policy4", "sugov_ext", "sugov_ext performance")
-        val cpu = CpuGovernor(folder.root)
-        val before = cpu.holdAtTop()
+        val cpu = cpu(folder.root)
+        val before = cpu.snapshot()
         assertEquals("policy0=schedutil,policy4=sugov_ext", before)
+        assertEquals("schedutil", now("policy0"))
+        assertTrue(cpu.holdAtTop(before))
         assertEquals("performance", now("policy0"))
         assertEquals("performance", now("policy4"))
         assertTrue(cpu.restore(before))
@@ -44,15 +57,16 @@ class CpuGovernorTest {
     fun leavesGroupsAloneThatCannotDoIt() {
         group("policy0", "schedutil", "schedutil powersave")
         group("policy4", "performance")
-        assertEquals("", CpuGovernor(folder.root).holdAtTop())
+        assertEquals("", cpu(folder.root).snapshot())
+        assertFalse(cpu(folder.root).holdAtTop(""))
         assertEquals("schedutil", now("policy0"))
-        assertEquals("", CpuGovernor(File(folder.root, "missing")).holdAtTop())
+        assertEquals("", cpu(File(folder.root, "missing")).snapshot())
     }
 
     @Test
     fun refusesAnythingThatIsNotAGroup() {
         group("policy0", "schedutil")
-        val cpu = CpuGovernor(folder.root)
+        val cpu = cpu(folder.root)
         for (bad in listOf("../policy0=performance", "policy0=perf ormance", "policy0", "policy0=a;b", "policy0=performance,x=y")) assertFalse(bad, cpu.restore(bad))
         assertEquals("schedutil", now("policy0"))
         assertTrue(cpu.restore(""))
@@ -67,6 +81,7 @@ class FunctionTest {
         assertEquals(listOf("/system/bin/cmd", "package", "grant", own, "android.permission.WRITE_SECURE_SETTINGS"), ShellPolicy.grant(own, "android.permission.WRITE_SECURE_SETTINGS"))
         assertThrows(IllegalArgumentException::class.java) { ShellPolicy.grant(own, "android.permission.READ_SMS") }
         assertThrows(IllegalArgumentException::class.java) { ShellPolicy.grant("a b", "android.permission.DUMP") }
+        assertEquals(listOf("/system/bin/cmd", "deviceidle", "whitelist", "+$own"), ShellPolicy.liftBatteryLimits(own))
         assertEquals(listOf("/system/bin/cmd", "activity", "kill-all"), ShellPolicy.closeSpareApps())
     }
 

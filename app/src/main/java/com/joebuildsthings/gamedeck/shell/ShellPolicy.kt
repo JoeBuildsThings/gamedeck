@@ -5,18 +5,15 @@ import com.joebuildsthings.gamedeck.core.tune.GameTune
 /**
  * The whole privileged surface, as data. Pure Kotlin so every rule is unit tested.
  *
- * Every argument that crosses the Binder boundary is untrusted. Each `require` function
- * either returns a canonical value or throws [IllegalArgumentException], which Binder carries
- * back to the caller. Commands are built as fixed argument arrays for native binaries
- * (`cmd`); nothing is ever passed to a shell interpreter, so quoting and
- * metacharacters have no meaning.
+ * Each `require` function either returns a canonical value or throws [IllegalArgumentException].
+ * Commands are fixed argument arrays for native binaries; nothing is ever passed to a shell
+ * interpreter, so quoting and metacharacters have no meaning.
  */
 object ShellPolicy {
     const val CMD = "/system/bin/cmd"
 
-    /** Keeps every reply far below the 1 MB Binder transaction buffer. */
     const val MAX_OUTPUT_BYTES = 256 * 1024
-    const val TIMEOUT_SECONDS = 4L
+    const val TIMEOUT_SECONDS = 8L
 
     const val MIN_REFRESH_RATE = "min_refresh_rate"
     const val PEAK_REFRESH_RATE = "peak_refresh_rate"
@@ -58,11 +55,14 @@ object ShellPolicy {
     /** What GameDeck may be given for good: frame times, and one switch for battery saver. */
     val GRANTS = listOf("android.permission.DUMP", "android.permission.WRITE_SECURE_SETTINGS")
 
-    /** The package is GameDeck's own, taken from the service's context and never from a caller. */
+    /** [ownPackage] is always GameDeck's own. */
     fun grant(ownPackage: String, permission: String): List<String> {
         require(permission in GRANTS) { "Permission is not allowed" }
         return listOf(CMD, "package", "grant", requirePackage(ownPackage), permission)
     }
+
+    /** The same list that Android's own battery question adds an app to. */
+    fun liftBatteryLimits(ownPackage: String) = listOf(CMD, "deviceidle", "whitelist", "+" + requirePackage(ownPackage))
 
     /** Android's own rule decides what is spare: nothing visible, playing or holding a service. */
     fun closeSpareApps() = listOf(CMD, "activity", "kill-all")
@@ -88,4 +88,21 @@ object ShellPolicy {
     }
 
     fun readGame(packageName: String?) = listOf(CMD, "game", "list-configs", requirePackage(packageName))
+
+    private const val CPU_ROOT = "/sys/devices/system/cpu/cpufreq"
+    const val CPU_GOVERNOR = "scaling_governor"
+    private val CPU_FILES = setOf(CPU_GOVERNOR, "scaling_available_governors")
+    val CPU_GROUP = Regex("policy[0-9]{1,2}")
+
+    fun listCpuGroups() = listOf("/system/bin/ls", CPU_ROOT)
+
+    fun readCpu(group: String, file: String) = listOf("/system/bin/cat", cpuFile(group, file))
+
+    /** The new value goes in as the command's input. */
+    fun writeCpu(group: String, file: String) = listOf("/system/bin/tee", cpuFile(group, file))
+
+    private fun cpuFile(group: String, file: String): String {
+        require(CPU_GROUP.matches(group) && file in CPU_FILES) { "CPU file is not allowed" }
+        return "$CPU_ROOT/$group/$file"
+    }
 }

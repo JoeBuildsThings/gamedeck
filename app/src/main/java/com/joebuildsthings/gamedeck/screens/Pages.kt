@@ -69,7 +69,9 @@ import com.joebuildsthings.gamedeck.ui.theme.Surface
 import com.joebuildsthings.gamedeck.ui.theme.TextHigh
 import com.joebuildsthings.gamedeck.ui.theme.TextLow
 import com.joebuildsthings.gamedeck.ui.theme.TextMid
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,6 +109,8 @@ fun TuningPage(
     val scope = rememberCoroutineScope()
     var tune by remember(game.packageName) { mutableStateOf(Tuner.saved(context, game.packageName)) }
     var note by remember(game.packageName) { mutableStateOf("") }
+    /** The note belongs to the row that was touched. */
+    var aboutFps by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val open = Tuner.isSupported && game.isGame
 
@@ -114,12 +118,14 @@ fun TuningPage(
         if (busy || next == tune) return
         busy = true
         note = "Applying"
+        aboutFps = next.frameCap != tune.frameCap
         scope.launch {
-            val result = Tuner.apply(context, game.packageName, next)
+            val result = withContext(Dispatchers.IO) { Tuner.apply(context, game.packageName, next) }
             note = when (result) {
                 TuneResult.Applied -> if (next.resolution != tune.resolution) "Restart the game" else ""
                 TuneResult.NotAGame, TuneResult.Refused -> "Not supported"
                 TuneResult.NeedsShizuku -> "Needs Shizuku"
+                TuneResult.Failed -> "No answer from Shizuku"
             }
             tune = Tuner.saved(context, game.packageName)
             busy = false
@@ -140,15 +146,15 @@ fun TuningPage(
                 SmallButton("Remove", Modifier.fillMaxWidth(), color = Danger, onClick = onRemove)
             }
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                val limit = if (!Tuner.isSupported) "Android 14" else if (!game.isGame) "Not a game" else note
+                val limit = if (!Tuner.isSupported) "Android 14" else if (!game.isGame) "Not a game" else null
                 Choices(
                     "Resolution", GameTune.RESOLUTIONS.map { "$it%" }, GameTune.RESOLUTIONS.indexOf(tune.resolution),
-                    { change(tune.copy(resolution = GameTune.RESOLUTIONS[it])) }, enabled = open, note = limit
+                    { change(tune.copy(resolution = GameTune.RESOLUTIONS[it])) }, enabled = open, note = limit ?: if (aboutFps) "" else note
                 )
                 Spacer(Modifier.height(12.dp))
                 Choices(
                     "Max FPS", GameTune.FRAME_CAPS.map { if (it == GameTune.NO_CAP) "Default" else "$it" }, GameTune.FRAME_CAPS.indexOf(tune.frameCap),
-                    { change(tune.copy(frameCap = GameTune.FRAME_CAPS[it])) }, enabled = open
+                    { change(tune.copy(frameCap = GameTune.FRAME_CAPS[it])) }, enabled = open, note = if (aboutFps) note else ""
                 )
                 Spacer(Modifier.height(8.dp))
                 val names = mapOf(Function.Focus to "Do Not Disturb", Function.Brightness to "Lock brightness")

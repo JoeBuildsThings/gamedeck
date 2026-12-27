@@ -1,10 +1,9 @@
 package com.joebuildsthings.gamedeck
 
-import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
@@ -12,9 +11,6 @@ import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -47,6 +43,7 @@ import com.joebuildsthings.gamedeck.screens.Section
 import com.joebuildsthings.gamedeck.screens.UpdateDialog
 import com.joebuildsthings.gamedeck.shell.Shell
 import com.joebuildsthings.gamedeck.shell.ShellState
+import com.joebuildsthings.gamedeck.shell.ShellStatus
 import com.joebuildsthings.gamedeck.ui.theme.GameDeckTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -67,7 +64,6 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "GameDeck"
     }
 
-    private var pendingGame: String? = null
     /** Where the activity was asked to go from outside (the panel, an error notification). */
     val requested = MutableStateFlow<Place?>(null)
     /** Whether GameDeck watches for games. Stored; this copy only drives the screen. */
@@ -76,15 +72,10 @@ class MainActivity : ComponentActivity() {
     val battery = MutableStateFlow(0)
     /** The whole reading, filled only while the console is on screen. */
     val console = MutableStateFlow(DeviceReading())
-    /** True while Shizuku is giving GameDeck its lasting permissions. */
+    /** True while Shizuku is giving GameDeck a lasting permission. */
     val granting = MutableStateFlow(false)
     /** A function waiting for its permission, and the game it belongs to. */
     private var pending: Pair<Function, String>? = null
-
-    // Asked once, the first time a game starts. Everything works either way: without it
-    // Android still runs the service, it just hides the notification.
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { continueLaunch() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,7 +99,10 @@ class MainActivity : ComponentActivity() {
         // Everything that is not drawing waits until the first screen is up.
         Looper.myQueue().addIdleHandler {
             lifecycleScope.launch {
-                withContext(Dispatchers.IO) { ExitReasons.collect(applicationContext) }
+                withContext(Dispatchers.IO) {
+                    ShellStatus.connect(applicationContext)
+                    ExitReasons.collect(applicationContext)
+                }
                 if (savedInstanceState == null) UpdateChecker.check(applicationContext)
             }
             false
@@ -163,7 +157,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        Shell.refreshState()
+        ShellStatus.refresh(this)
         // Detection switches itself on once both accesses are granted, unless the user turned it off.
         val ready = Settings.canDrawOverlays(this) && UsageAccess.isGranted(this)
         if (ready && !GameDeckPrefs.isAutoDetectUserOff(this) && !GameDeckPrefs.isAutoDetect(this)) {
@@ -194,22 +188,6 @@ class MainActivity : ComponentActivity() {
     }
 
     fun startGame(pkg: String) {
-        pendingGame = pkg
-        val needsAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            Settings.canDrawOverlays(this) &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !GameDeckPrefs.wasNotificationPermissionAsked(this)
-        if (needsAsk) {
-            GameDeckPrefs.markNotificationPermissionAsked(this)
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            continueLaunch()
-        }
-    }
-
-    private fun continueLaunch() {
-        val pkg = pendingGame ?: return
-        pendingGame = null
         if (Settings.canDrawOverlays(this)) OverlayClient.play(this, pkg)
         runCatching { packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } }
             .onFailure { err -> CrashLog.record(this, "MainActivity.launchGame", err) }
@@ -241,12 +219,17 @@ class MainActivity : ComponentActivity() {
 
     /** Live FPS and battery saver. Needs Shizuku once; after that never again. */
     private fun allowExtras() {
-        if (Shell.state.value != ShellState.Ready) return setupShizuku()
+        if (ShellStatus.state.value != ShellState.Ready) return setupShizuku()
+        viaShizuku { withContext(Dispatchers.IO) { Shell.grantAccess(applicationContext) } }
+    }
+
+    /** One request at a time. The permissions are read again as soon as it ends. */
+    private fun viaShizuku(work: suspend () -> Unit) {
         if (granting.value) return
         granting.value = true
         lifecycleScope.launch {
             try {
-                Shell.grantAccess()
+                work()
             } finally {
                 granting.value = false
             }
@@ -258,7 +241,6 @@ class MainActivity : ComponentActivity() {
         usage = UsageAccess.isGranted(this),
         focus = FocusMode.hasAccess(this),
         writeSettings = BrightnessLock.canWrite(this),
-        notifications = NotificationManagerCompat.from(this).areNotificationsEnabled(),
         battery = getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true,
         extras = FpsMeter.isAllowed(this) && BatterySaver.canChange(this),
         shell = shell
@@ -269,8 +251,7 @@ class MainActivity : ComponentActivity() {
         onUsage = { openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
         onFocus = { openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
         onWriteSettings = { openSettings(writeSettingsIntent()) },
-        onNotifications = { openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) },
-        onBattery = { openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+        onBattery = ::allowBattery,
         onShizuku = ::setupShizuku,
         onExtras = ::allowExtras,
         onAppInfo = { openSettings(appDetailsIntent()) }
@@ -322,11 +303,37 @@ class MainActivity : ComponentActivity() {
     fun share(text: String) = openSettings(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share"))
 
     fun setupShizuku() {
-        when (Shell.state.value) {
+        when (ShellStatus.state.value) {
             ShellState.Ready -> Unit
             ShellState.NeedsPermission -> Shell.requestPermission()
             ShellState.NotRunning -> packageManager.getLaunchIntentForPackage(Shell.SHIZUKU_PACKAGE)?.let { openSettings(it) }
             ShellState.NotInstalled -> openSettings(Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_URL)))
+        }
+    }
+
+    private fun hasNoBatteryLimits(): Boolean =
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+
+    /** With Shizuku the player's tap is all it takes. Without it Android asks its own question. */
+    private fun allowBattery() {
+        if (hasNoBatteryLimits()) return openSettings(appDetailsIntent())
+        if (ShellStatus.state.value != ShellState.Ready) return askForBattery()
+        viaShizuku {
+            withContext(Dispatchers.IO) { Shell.liftBatteryLimits(applicationContext) }
+            if (!hasNoBatteryLimits()) askForBattery()
+        }
+    }
+
+    /** A yes or no about this one app, unlike the list of every app, which some phones open in the wrong place. */
+    private fun askForBattery() {
+        try {
+            // Not allowed for most apps on the Play Store; a game overlay has to stay alive for a whole match.
+            @SuppressLint("BatteryLife")
+            val question = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            startActivity(question)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "This phone has no battery question", e)
+            openSettings(appDetailsIntent())
         }
     }
 

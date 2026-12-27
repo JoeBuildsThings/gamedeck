@@ -44,7 +44,6 @@ data class Access(
     val usage: Boolean = false,
     val focus: Boolean = false,
     val writeSettings: Boolean = false,
-    val notifications: Boolean = false,
     val battery: Boolean = false,
     /** Live FPS and battery saver, both given once through Shizuku. */
     val extras: Boolean = false,
@@ -60,7 +59,6 @@ class AccessActions(
     val onUsage: () -> Unit,
     val onFocus: () -> Unit,
     val onWriteSettings: () -> Unit,
-    val onNotifications: () -> Unit,
     val onBattery: () -> Unit,
     val onShizuku: () -> Unit,
     val onExtras: () -> Unit,
@@ -140,7 +138,6 @@ fun AccessList(access: Access, actions: AccessActions) {
     StateRow("Usage access", access.usage, allowed, "Allow", actions.onUsage)
     StateRow("Do Not Disturb access", access.focus, allowed, "Allow", actions.onFocus)
     StateRow("Modify system settings", access.writeSettings, allowed, "Allow", actions.onWriteSettings)
-    StateRow("Notifications", access.notifications, allowed, "Allow", actions.onNotifications)
     StateRow("Unrestricted battery", access.battery, allowed, "Allow", actions.onBattery)
     StateRow(
         "Shizuku", access.shell == ShellState.Ready, "Running",

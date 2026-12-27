@@ -45,7 +45,7 @@ import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecord
 import com.joebuildsthings.gamedeck.core.sessions.SessionStore
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
-import com.joebuildsthings.gamedeck.shell.Shell
+import com.joebuildsthings.gamedeck.shell.ShellStatus
 import com.joebuildsthings.gamedeck.ui.components.IconButton
 import com.joebuildsthings.gamedeck.ui.components.Mark
 import com.joebuildsthings.gamedeck.ui.components.PlateTabs
@@ -85,7 +85,7 @@ fun GameDeckApp(host: MainActivity) {
     val loading by GameLibrary.loading.collectAsState()
     val detecting by host.autoDetect.collectAsState()
     val requested by host.requested.collectAsState()
-    val shell by Shell.state.collectAsState()
+    val shell by ShellStatus.state.collectAsState()
     val errors by CrashLog.count.collectAsState()
 
     var place by remember { mutableStateOf<Place>(Place.Lobby) }

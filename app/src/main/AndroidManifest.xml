@@ -6,7 +6,10 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- POST_NOTIFICATIONS is left out on purpose. From Android 13 the overlay then runs without an
+         entry in the notification shade; Android still lists it under active apps. -->
+    <!-- Lets one tap show Android's own question about running without battery limits. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Special access the user grants in Settings: tells the sidebar which game is in front. -->
     <uses-permission
@@ -77,11 +80,6 @@
                 android:value="Detects when a user selected game is in front and shows an in game sidebar with device stats and game tools." />
         </service>
 
-        <!-- Does the overlay's Shizuku work in the lobby process, so the overlay stays small. -->
-        <receiver
-            android:name=".shell.ShellReceiver"
-            android:exported="false" />
-
         <receiver
             android:name=".BootReceiver"
             android:exported="true"
@@ -103,13 +101,15 @@
                 android:resource="@xml/widget_last_game_info" />
         </receiver>
 
-        <!-- Shizuku hands its binder to the app through this provider. -->
+        <!-- Shizuku hands its connection to the app through this provider, once. The overlay process
+             takes it because it outlives the lobby; the lobby asks it for a copy. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
+            android:process=":overlay"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     </application>

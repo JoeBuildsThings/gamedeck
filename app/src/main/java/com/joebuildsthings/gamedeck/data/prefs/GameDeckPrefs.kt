@@ -10,7 +10,6 @@ import java.io.RandomAccessFile
 object GameDeckPrefs {
 
     private const val PREFS_NAME = "gamedeck_prefs"
-    private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
     private const val KEY_AUTO_DETECT = "auto_detect"
     private const val KEY_AUTO_DETECT_USER_OFF = "auto_detect_user_off"
     private const val KEY_ADDED = "library_added"
@@ -64,13 +63,6 @@ object GameDeckPrefs {
     }
 
     private fun flag(context: Context, key: String): Boolean = store(context).get(key) == "true"
-
-    fun wasNotificationPermissionAsked(context: Context): Boolean =
-        flag(context, KEY_NOTIFICATIONS_ASKED)
-
-    fun markNotificationPermissionAsked(context: Context) {
-        store(context).put(KEY_NOTIFICATIONS_ASKED, true.toString())
-    }
 
     fun isAutoDetect(context: Context): Boolean = flag(context, KEY_AUTO_DETECT)
 

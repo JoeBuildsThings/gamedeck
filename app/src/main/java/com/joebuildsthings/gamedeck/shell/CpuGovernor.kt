@@ -1,55 +1,49 @@
 package com.joebuildsthings.gamedeck.shell
 
-import java.io.File
-import java.io.IOException
-
 /**
  * Holds every CPU core group at its highest clock by choosing the kernel's own "performance"
  * governor. The files belong to root, so this can only work on a rooted phone. It is not an
  * overclock: the kernel's own maximum stays the maximum, and heat protection stays on.
- * [root] is a parameter so the rules can be unit tested on ordinary files.
+ * [run] takes a command and its input, and returns what it printed or null when it failed.
  */
-class CpuGovernor(private val root: File = File("/sys/devices/system/cpu/cpufreq")) {
+class CpuGovernor(private val run: (List<String>, String?) -> String?) {
 
-    /** The groups that really changed, as "policy0=schedutil,policy4=schedutil", or an empty string. */
-    fun holdAtTop(): String = groups().mapNotNull { group ->
-        val governor = File(group, GOVERNOR)
-        val before = read(governor) ?: return@mapNotNull null
-        val choices = read(File(group, "scaling_available_governors")).orEmpty().split(' ')
-        if (before == TOP || TOP !in choices) return@mapNotNull null
-        if (write(governor, TOP)) "${group.name}=$before" else null
+    /** What every group that could go to the top uses now, as "policy0=schedutil,policy4=schedutil". */
+    fun snapshot(): String = groups().mapNotNull { group ->
+        val now = read(group, GOVERNOR) ?: return@mapNotNull null
+        val choices = read(group, "scaling_available_governors").orEmpty().split(' ')
+        if (now == TOP || TOP !in choices) null else "$group=$now"
     }.joinToString(",")
 
-    /** True when every group named in [before] is back. Anything malformed is refused. */
-    fun restore(before: String): Boolean {
-        if (before.isEmpty()) return true
-        val entries = before.split(',').map { ENTRY.matchEntire(it) ?: return false }
-        return entries.map { write(File(File(root, it.groupValues[1]), GOVERNOR), it.groupValues[2]) }.all { it }
+    /** True when at least one group named in [snapshot] now runs at its top clock. */
+    fun holdAtTop(snapshot: String): Boolean =
+        entries(snapshot).orEmpty().map { (group, _) -> write(group, TOP) }.any { it }
+
+    /** True when every group named in [snapshot] is back. Anything malformed is refused. */
+    fun restore(snapshot: String): Boolean =
+        entries(snapshot)?.map { (group, before) -> write(group, before) }?.all { it } == true
+
+    private fun entries(snapshot: String): List<Pair<String, String>>? {
+        if (snapshot.isEmpty()) return emptyList()
+        return snapshot.split(',').map {
+            val match = ENTRY.matchEntire(it) ?: return null
+            match.groupValues[1] to match.groupValues[2]
+        }
     }
 
-    private fun groups(): List<File> =
-        root.listFiles { file -> GROUP.matches(file.name) }.orEmpty().sortedBy { it.name }
+    private fun groups(): List<String> =
+        run(ShellPolicy.listCpuGroups(), null).orEmpty().lines().map { it.trim() }.filter(ShellPolicy.CPU_GROUP::matches).sorted()
 
-    private fun read(file: File): String? = try {
-        file.readText().trim().ifEmpty { null }
-    } catch (_: IOException) {
-        null
-    }
+    private fun read(group: String, file: String): String? =
+        run(ShellPolicy.readCpu(group, file), null)?.trim()?.ifEmpty { null }
 
     /** The kernel may accept a write and ignore it, so the file is read back. */
-    private fun write(file: File, value: String): Boolean = try {
-        if (!file.exists()) false else {
-            file.writeText(value)
-            read(file) == value
-        }
-    } catch (_: IOException) {
-        false
-    }
+    private fun write(group: String, value: String): Boolean =
+        run(ShellPolicy.writeCpu(group, GOVERNOR), value) != null && read(group, GOVERNOR) == value
 
     private companion object {
-        const val GOVERNOR = "scaling_governor"
+        const val GOVERNOR = ShellPolicy.CPU_GOVERNOR
         const val TOP = "performance"
-        val GROUP = Regex("policy[0-9]{1,2}")
         val ENTRY = Regex("(policy[0-9]{1,2})=([a-z0-9_]{1,24})")
     }
 }

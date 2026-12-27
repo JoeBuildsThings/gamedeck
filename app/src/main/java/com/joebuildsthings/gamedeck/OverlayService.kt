@@ -1,5 +1,6 @@
 package com.joebuildsthings.gamedeck
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -46,6 +47,7 @@ import com.joebuildsthings.gamedeck.core.telemetry.DeviceReading
 import com.joebuildsthings.gamedeck.core.tools.Stopwatch
 import com.joebuildsthings.gamedeck.core.tune.GameTune
 import com.joebuildsthings.gamedeck.core.tune.TuneResult
+import com.joebuildsthings.gamedeck.core.tune.Tuner
 import com.joebuildsthings.gamedeck.data.prefs.GameDeckPrefs
 import com.joebuildsthings.gamedeck.overlay.OverlayWindows
 import com.joebuildsthings.gamedeck.overlay.panel.BoostState
@@ -54,16 +56,16 @@ import com.joebuildsthings.gamedeck.overlay.panel.PanelRules
 import com.joebuildsthings.gamedeck.overlay.panel.PanelState
 import com.joebuildsthings.gamedeck.overlay.panel.PlayedRow
 import com.joebuildsthings.gamedeck.overlay.panel.TuneAccess
-import com.joebuildsthings.gamedeck.shell.ShellReceiver
+import com.joebuildsthings.gamedeck.shell.Shell
 import com.joebuildsthings.gamedeck.widget.LastGameWidget
 import kotlin.math.roundToInt
 
 /**
  * Everything GameDeck runs while a game is open, in a process of its own (":overlay") that never
- * loads the lobby's Compose screens, Shizuku or coroutines.
+ * loads the lobby's Compose screens or coroutines.
  *
  * All decisions and windows live on the main thread. Everything that can block (asking Android which
- * app is in front, reading frame times, files, system settings) runs on one worker thread and hands
+ * app is in front, reading frame times, files, system settings, Shizuku) runs on one worker thread and hands
  * its answer back, so no state is ever shared between the two.
  */
 class OverlayService : Service(), PanelListener {
@@ -84,9 +86,11 @@ class OverlayService : Service(), PanelListener {
         private const val AFTER_HOME_MS = 700L
         /** Lets a game that was just opened reach the front before spare apps are closed. */
         private const val AFTER_LAUNCH_MS = 3_000L
-        private const val ANSWER_WAIT_MS = 45_000L
+        /** Shizuku's connection reaches a process a moment after it starts. */
+        private const val SHELL_WAIT_MS = 2_000L
+        private const val SETTLE_MS = 700L
+        private const val MB = 1024 * 1024
         private const val PLAYED_ROWS = 6
-        private val canTune = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     }
 
     /** One game being played. */
@@ -129,11 +133,6 @@ class OverlayService : Service(), PanelListener {
     private val lookTask = Runnable { guarded("look") { look() } }
     private val panelTask = Runnable { guarded("panel") { samplePanel() } }
 
-    /** Answers from the lobby process, which does the Shizuku work. */
-    private val answers = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = guarded("answer") { onAnswer(intent) }
-    }
-
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = guarded("screen") {
             when (intent.action) {
@@ -172,7 +171,6 @@ class OverlayService : Service(), PanelListener {
             addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        ContextCompat.registerReceiver(this, answers, IntentFilter(ShellReceiver.ACTION_ANSWER), ContextCompat.RECEIVER_NOT_EXPORTED)
         work("recover") {
             Recovery.restoreLocalSettings(this)
             releaseCpu()
@@ -251,7 +249,6 @@ class OverlayService : Service(), PanelListener {
         stopped = true
         main.removeCallbacksAndMessages(null)
         unregisterReceiver(screenReceiver)
-        unregisterReceiver(answers)
         endGame()
         announce(false)
         // Lets the saves and restores queued above finish first.
@@ -450,7 +447,7 @@ class OverlayService : Service(), PanelListener {
         boost = game?.boost ?: BoostState(),
         timerMs = if (stopwatch.isUsed) stopwatch.elapsedMs(SystemClock.elapsedRealtime()) else null,
         tune = game?.tune ?: GameTune(),
-        tuneAccess = if (!canTune) TuneAccess.Unsupported else if (game?.tuning == true) TuneAccess.Busy else TuneAccess.Ready,
+        tuneAccess = if (!Tuner.isSupported) TuneAccess.Unsupported else if (game?.tuning == true) TuneAccess.Busy else TuneAccess.Ready,
         screenWidth = windows.screen.width(),
         screenHeight = windows.screen.height(),
         refreshHz = windows.refreshHz,
@@ -469,19 +466,44 @@ class OverlayService : Service(), PanelListener {
 
     // region boost and tuning
 
-    /** Battery saver is ours to hold; closing spare apps and the CPU go through Shizuku. */
+    /** Closes spare apps and, with root, holds the CPU up. Battery saver is held separately. */
     private fun boost(target: Game, delayMs: Long) {
         target.boost = BoostState(busy = true)
         refreshPanel()
-        ShellReceiver.send(this, ShellReceiver.ACTION_BOOST) { putExtra(ShellReceiver.EXTRA_DELAY, delayMs) }
         main.postDelayed({
-            if (game === target && target.boost.busy) onBoosted(target, null)
-        }, ANSWER_WAIT_MS)
+            if (game === target && target.boost.busy) work("boost") {
+                val ready = Shell.awaitReady(this, SHELL_WAIT_MS)
+                val before = freeMemory()
+                val closed = ready && Shell.closeSpareApps(this)
+                val cpuHeld = ready && holdCpu()
+                if (closed) SystemClock.sleep(SETTLE_MS)
+                val freed = ((freeMemory() - before) / MB).toInt().coerceAtLeast(0)
+                back("boost") { onBoosted(target, freed.takeIf { closed }, cpuHeld, ready) }
+            }
+        }, delayMs)
     }
 
-    /** Rooted phones only: elsewhere there is never anything to put back. */
+    private fun freeMemory(): Long = ActivityManager.MemoryInfo().also {
+        getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+    }.availMem
+
+    /**
+     * The snapshot is stored before anything changes, so a killed process can still put it back. One
+     * that is already there is the player's own; a newer one would restore the boost.
+     */
+    private fun holdCpu(): Boolean {
+        val saved = GameDeckPrefs.restoreCpu(this)
+        val before = saved ?: Shell.cpuSnapshot(this) ?: return false
+        if (saved == null && !GameDeckPrefs.saveRestoreCpu(this, before)) return false
+        if (Shell.holdCpuAtTop(this, before)) return true
+        if (saved == null) GameDeckPrefs.clearRestoreCpu(this)
+        return false
+    }
+
+    /** Rooted phones only: elsewhere there is never anything to put back. The snapshot stays until it worked. */
     private fun releaseCpu() {
-        if (GameDeckPrefs.restoreCpu(this) != null) ShellReceiver.send(this, ShellReceiver.ACTION_BOOST_END)
+        val before = GameDeckPrefs.restoreCpu(this) ?: return
+        if (Shell.awaitReady(this, SHELL_WAIT_MS) && Shell.restoreCpu(this, before)) GameDeckPrefs.clearRestoreCpu(this)
     }
 
     override fun onToggleBoost() = guarded("boost") {
@@ -504,47 +526,27 @@ class OverlayService : Service(), PanelListener {
         if (current.tuning || tune == current.tune) return@guarded
         current.tuning = true
         refreshPanel()
-        ShellReceiver.send(this, ShellReceiver.ACTION_TUNE) {
-            putExtra(ShellReceiver.EXTRA_PACKAGE, current.packageName)
-            putExtra(ShellReceiver.EXTRA_TUNE, tune.encode())
-        }
-        main.postDelayed({
-            if (game === current && current.tuning) {
+        work("tune") {
+            val result = Tuner.apply(this, current.packageName, tune)
+            // Read back from storage: only what Android confirmed is ever saved there.
+            val now = Tuner.saved(this, current.packageName)
+            back("tune") {
                 current.tuning = false
+                current.tune = now
                 refreshPanel()
-            }
-        }, ANSWER_WAIT_MS)
-    }
-
-    private fun onAnswer(intent: Intent) {
-        val current = game ?: return
-        when (intent.getStringExtra(ShellReceiver.EXTRA_ACTION)) {
-            ShellReceiver.ACTION_BOOST -> {
-                val freed = intent.getIntExtra(ShellReceiver.EXTRA_FREED_MB, 0)
-                onBoosted(
-                    current,
-                    freed.takeIf { intent.getBooleanExtra(ShellReceiver.EXTRA_OK, false) },
-                    intent.getBooleanExtra(ShellReceiver.EXTRA_CPU_HELD, false)
-                )
-            }
-            ShellReceiver.ACTION_TUNE -> {
-                if (intent.getStringExtra(ShellReceiver.EXTRA_PACKAGE) != current.packageName) return
-                current.tuning = false
-                // Read back from storage: only what Android confirmed is ever saved there.
-                current.tune = GameTune.decode(GameDeckPrefs.gameTune(this, current.packageName))
-                refreshPanel()
-                if (intent.getStringExtra(ShellReceiver.EXTRA_RESULT) == TuneResult.NeedsShizuku.name) onSetUpFps()
+                if (game === current && result == TuneResult.NeedsShizuku) onSetUpFps()
             }
         }
     }
 
-    /** [freedMb] is null when Shizuku was not there. Boost is on only if some part of it really worked. */
-    private fun onBoosted(target: Game, freedMb: Int?, cpuHeld: Boolean = false) {
+    /** [freedMb] is null when nothing was closed. Boost is on only if some part of it really worked. */
+    private fun onBoosted(target: Game, freedMb: Int?, cpuHeld: Boolean, ready: Boolean) {
         if (!target.boost.busy) return
         val saverHeld = GameDeckPrefs.restoreBatterySaver(this)
         target.boost = BoostState(on = freedMb != null || saverHeld || cpuHeld, freedMb = freedMb, cpuHeld = cpuHeld)
+        if (game !== target) return
         refreshPanel()
-        if (!target.boost.on && windows.isPanelOpen) onSetUpFps()
+        if (!target.boost.on && !ready && windows.isPanelOpen) onSetUpFps()
     }
 
     // endregion
