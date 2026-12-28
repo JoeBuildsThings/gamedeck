@@ -68,6 +68,18 @@ class StoreTest {
         assertEquals("1010", store.get("profile_com.a"))
         assertEquals(emptySet<String>(), PrefsImport.decodeSet(null))
     }
+
+    @Test
+    fun retryingAnInterruptedImportDoesNotOverwriteValuesAlreadyChanged() {
+        val store = Store(tmp.root)
+        assertTrue(store.put("auto_detect", "false"))
+        val old = mapOf("auto_detect" to true, "handle_y" to 240)
+
+        assertTrue(PrefsImport.run(old, store))
+
+        assertEquals("false", store.get("auto_detect"))
+        assertEquals("240", store.get("handle_y"))
+    }
 }
 
 class LayerNameTest {
