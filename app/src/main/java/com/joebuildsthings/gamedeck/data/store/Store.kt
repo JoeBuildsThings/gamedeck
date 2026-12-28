@@ -69,10 +69,14 @@ class Store(private val dir: File) {
 object PrefsImport {
     /** True when every value landed; a failed import runs again at the next start. */
     fun run(old: Map<String, *>, store: Store): Boolean = old.all { (key, value) ->
-        when (value) {
-            null -> true
-            is Set<*> -> store.put(key, encodeSet(value.filterIsInstance<String>().toSet()))
-            else -> store.put(key, value.toString())
+        if (store.get(key) != null) {
+            true
+        } else {
+            when (value) {
+                null -> true
+                is Set<*> -> store.put(key, encodeSet(value.filterIsInstance<String>().toSet()))
+                else -> store.put(key, value.toString())
+            }
         }
     }
 

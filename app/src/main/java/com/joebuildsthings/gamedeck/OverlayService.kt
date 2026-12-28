@@ -37,7 +37,6 @@ import com.joebuildsthings.gamedeck.core.perf.BatterySaver
 import com.joebuildsthings.gamedeck.core.perf.BrightnessLock
 import com.joebuildsthings.gamedeck.core.profiles.GameProfile
 import com.joebuildsthings.gamedeck.core.profiles.GameProfiles
-import com.joebuildsthings.gamedeck.core.recovery.Recovery
 import com.joebuildsthings.gamedeck.core.sessions.SessionFormat
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecord
 import com.joebuildsthings.gamedeck.core.sessions.SessionRecorder
@@ -172,8 +171,10 @@ class OverlayService : Service(), PanelListener {
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         work("recover") {
-            Recovery.restoreLocalSettings(this)
-            releaseCpu()
+            attempt("recover focus") { FocusMode.recoverStale(this) }
+            attempt("recover brightness") { BrightnessLock.recoverStale(this) }
+            attempt("recover battery saver") { BatterySaver.recoverStale(this) }
+            attempt("recover CPU") { releaseCpu() }
         }
     }
 
@@ -275,17 +276,24 @@ class OverlayService : Service(), PanelListener {
         val watch = watching
         // The open panel reads frame times itself, every second.
         val measure = current != null && !windows.isPanelOpen
-        work("watch") {
+        work("watch", onFailure = {
+            back("watch recovery") {
+                lookSoon(if (windows.isPanelOpen) PANEL_LOOK_MS else WatchPace.IDLE_MS)
+            }
+        }) {
             val front = if (watch && UsageAccess.isGranted(this)) findFront() else null
             val isGame = front != null && lastFrontIsGame
             val fps = if (measure && current != null) meter.read(current.packageName) else null
             back("front") {
-                if (measure && current === game) sample(monitor.latest, fps)
-                if (front != null) onFront(front, isGame)
-                val sinceLaunch = launchedAtMs?.let { SystemClock.elapsedRealtime() - it }
-                // An open panel must not outlive its game, so then the look comes sooner.
-                val pace = WatchPace.next(game != null, gate.isUnsure, sinceLaunch)
-                lookSoon(if (windows.isPanelOpen) minOf(pace, PANEL_LOOK_MS) else pace)
+                try {
+                    if (measure && current === game) sample(monitor.latest, fps)
+                    if (front != null) onFront(front, isGame)
+                } finally {
+                    val sinceLaunch = launchedAtMs?.let { SystemClock.elapsedRealtime() - it }
+                    // Keep the watcher alive even when processing one foreground change fails.
+                    val pace = WatchPace.next(game != null, gate.isUnsure, sinceLaunch)
+                    lookSoon(if (windows.isPanelOpen) minOf(pace, PANEL_LOOK_MS) else pace)
+                }
             }
         }
     }
@@ -336,7 +344,19 @@ class OverlayService : Service(), PanelListener {
         monitor.start { onDevice() }
         reading = monitor.latest
         windows.showTab()
-        work("profile") {
+        work("profile", onFailure = {
+            attempt("profile focus rollback") { FocusMode.disable(this) }
+            attempt("profile brightness rollback") { BrightnessLock.unlock(this) }
+            attempt("profile battery rollback") { BatterySaver.release(this) }
+            back("profile recovery") {
+                if (game === started) {
+                    focusOn = false
+                    brightnessOn = false
+                    windows.setReticle(false)
+                    refreshPanel()
+                }
+            }
+        }) {
             val label = infoOf(target)?.let { packageManager.getApplicationLabel(it).toString() } ?: target
             val profile = GameProfiles.get(this, target)
             val focus = profile.focus && FocusMode.enable(this)
@@ -370,10 +390,11 @@ class OverlayService : Service(), PanelListener {
         brightnessOn = false
         val recorder = ended.recorder
         work("save") {
-            FocusMode.disable(this)
-            BrightnessLock.unlock(this)
-            BatterySaver.release(this)
-            releaseCpu()
+            // One failed restoration must not prevent the remaining device settings from being restored.
+            attempt("restore focus") { FocusMode.disable(this) }
+            attempt("restore brightness") { BrightnessLock.unlock(this) }
+            attempt("restore battery saver") { BatterySaver.release(this) }
+            attempt("restore CPU") { releaseCpu() }
             val record = recorder?.finish(System.currentTimeMillis())
             val saved = record != null && SessionStore.append(this, record)
             val summary = if (saved && record != null) SessionFormat.summary(record) else GameDeckPrefs.lastSummary(this)
@@ -410,17 +431,27 @@ class OverlayService : Service(), PanelListener {
     private fun samplePanel() {
         val current = game ?: return
         if (!windows.isPanelOpen) return
-        work("sample") {
+        work("sample", onFailure = {
+            back("sample recovery") {
+                if (game === current && windows.isPanelOpen) {
+                    main.removeCallbacks(panelTask)
+                    main.postDelayed(panelTask, PANEL_TICK_MS)
+                }
+            }
+        }) {
             val device = monitor.readAll()
             val fps = meter.read(current.packageName)
             back("sample") {
-                if (game !== current) return@back
-                reading = device
-                current.fps = fps
-                sample(device, fps)
-                refreshPanel()
-                main.removeCallbacks(panelTask)
-                if (windows.isPanelOpen) main.postDelayed(panelTask, PANEL_TICK_MS)
+                try {
+                    if (game !== current) return@back
+                    reading = device
+                    current.fps = fps
+                    sample(device, fps)
+                    refreshPanel()
+                } finally {
+                    main.removeCallbacks(panelTask)
+                    if (game === current && windows.isPanelOpen) main.postDelayed(panelTask, PANEL_TICK_MS)
+                }
             }
         }
     }
@@ -471,7 +502,17 @@ class OverlayService : Service(), PanelListener {
         target.boost = BoostState(busy = true)
         refreshPanel()
         main.postDelayed({
-            if (game === target && target.boost.busy) work("boost") {
+            if (game === target && target.boost.busy) work("boost", onFailure = {
+                // Boost can fail after changing CPU state; roll back any snapshot before the next game starts.
+                attempt("boost battery rollback") { BatterySaver.release(this) }
+                attempt("boost CPU rollback") { releaseCpu() }
+                back("boost recovery") {
+                    if (game === target) {
+                        target.boost = BoostState()
+                        refreshPanel()
+                    }
+                }
+            }) {
                 val ready = Shell.awaitReady(this, SHELL_WAIT_MS)
                 val before = freeMemory()
                 val closed = ready && Shell.closeSpareApps(this)
@@ -526,7 +567,14 @@ class OverlayService : Service(), PanelListener {
         if (current.tuning || tune == current.tune) return@guarded
         current.tuning = true
         refreshPanel()
-        work("tune") {
+        work("tune", onFailure = {
+            back("tune recovery") {
+                if (game === current) {
+                    current.tuning = false
+                    refreshPanel()
+                }
+            }
+        }) {
             val result = Tuner.apply(this, current.packageName, tune)
             // Read back from storage: only what Android confirmed is ever saved there.
             val now = Tuner.saved(this, current.packageName)
@@ -620,7 +668,15 @@ class OverlayService : Service(), PanelListener {
         settings: Intent
     ) {
         val current = game ?: return
-        work("toggle") {
+        work("toggle", onFailure = {
+            attempt("toggle rollback") { disable() }
+            back("toggle recovery") {
+                if (game === current) {
+                    apply(false)
+                    refreshPanel()
+                }
+            }
+        }) {
             val on = if (isOn) {
                 disable()
                 false
@@ -661,8 +717,31 @@ class OverlayService : Service(), PanelListener {
         }
     }
 
-    private fun work(name: String, block: () -> Unit) {
-        worker.post { guarded(name, block) }
+    /** Executes on the worker and always runs the supplied rollback when a blocking operation fails. */
+    private fun work(name: String, onFailure: (() -> Unit)? = null, block: () -> Unit) {
+        worker.post {
+            try {
+                block()
+            } catch (e: Exception) {
+                CrashLog.record(this, "OverlayService.$name", e, notify = true)
+                if (onFailure != null) {
+                    try {
+                        onFailure()
+                    } catch (failure: Exception) {
+                        CrashLog.record(this, "OverlayService.$name.recovery", failure, notify = true)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Best-effort independent cleanup: one failed restoration must not block the others. */
+    private inline fun attempt(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            CrashLog.record(this, "OverlayService.$name", e, notify = true)
+        }
     }
 
     private fun back(name: String, block: () -> Unit) {
