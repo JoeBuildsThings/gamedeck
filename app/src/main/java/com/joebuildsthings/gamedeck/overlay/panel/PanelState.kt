@@ -64,7 +64,7 @@ object PanelRules {
     fun size(w: Int, h: Int, scale: Int): String {
         if (w <= 0 || h <= 0) return "N/A"
         val pct = scale.coerceIn(50, 100)
-        return "${w * pct / 100}x${h * pct / 100}"
+        return "${w * pct / 100} x ${h * pct / 100}"
     }
 
     fun ghz(mhz: Int): String = "%.1f".format(mhz / 1000f)
